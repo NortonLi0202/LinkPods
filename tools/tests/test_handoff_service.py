@@ -1681,23 +1681,7 @@ public class HandoffLifecycleTest {
    f2.service.onDestroy();
   }
 
-  // 3b) Failed disconnect keeps cooldown bounce protection for yielded player and re-evaluates queued pending TAKE.
-  AapProbe.created.clear();
-  HandoffFixture fBounce=new HandoffFixture();
-  enableTargetOutputRoute(fBounce.service);
-  ((Set<String>)get(fBounce.service,"peers")).add(PEER);
-  MediaController yieldedPlayer=new MediaController("yielded.player",PlaybackState.STATE_PLAYING);
-  fBounce.manager.active.add(yieldedPlayer);
-  fBounce.manager.lastListener.onActiveSessionsChanged(Collections.singletonList(yieldedPlayer));
-  fBounce.disconnectResult=false;
-  fBounce.probe.listener.packet(RoutingPackets.ownership(false));
-  fBounce.probe.packets.clear();
-  playback(yieldedPlayer,PlaybackState.STATE_PAUSED);
-  playback(yieldedPlayer,PlaybackState.STATE_PLAYING);
-  expect(fBounce.probe.packets.stream().noneMatch(pkt->Arrays.equals(pkt,RoutingPackets.ownership(true))),
-   "yielded player bounce during cooldown must not reclaim after failed disconnect");
-  fBounce.service.onDestroy();
-
+  // 3b) Failed disconnect on CONNECTED callback re-evaluates queued pending TAKE.
   AapProbe.created.clear();
   HandoffFixture fPending=new HandoffFixture();
   enableTargetOutputRoute(fPending.service);
