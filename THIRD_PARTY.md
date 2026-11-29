@@ -2,7 +2,7 @@
 
 此文件不授予新的整体开源许可证，也不代表完成可公开分发审查。保留组件原 LICENSE 和声明。
 
-v1.1 预发布安装包包含 DFRoot v4.7 的路径重定位 ELF、GPL-2.0 诊断辅助源及显式 KernelSU 模块/loader。原生 bootstrap 使用 GPL-2.0-only 声明并保留许可文本；APK 附 DFRoot LICENSE。它们是独立进程/载荷，未将 GPL-2.0 的内核源码并入 Java 业务库。整体分发审查仍未完成，预发布不代表新增许可授权或完成兼容验收。固定输入与编译过程见 tools/standalone_payload.py、应用 build.ps1 及发布清单。
+v1.2 预发布安装包包含 DFRoot v4.7 的路径重定位 ELF、GPL-2.0 诊断辅助源及显式 KernelSU 模块/loader。原生 bootstrap 使用 GPL-2.0-only 声明并保留许可文本；APK 附 DFRoot LICENSE。它们是独立进程/载荷，未将 GPL-2.0 的内核源码并入 Java 业务库。整体分发审查仍未完成，预发布不代表新增许可授权或完成兼容验收。固定输入与编译过程见 tools/standalone_payload.py、应用 build.ps1 及发布清单。
 
 | 组件 | 来源 | 管理 |
 | --- | --- | --- |

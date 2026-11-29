@@ -75,7 +75,7 @@ try {
 } finally { $probeZip.Dispose() }
 $probeAligned = Join-Path $probeBuild 'aligned.apk'
 Invoke-ProbeTool (Join-Path $probeTools 'zipalign.exe') @('-f','-p','4',$probeUnsigned,$probeAligned)
-$probeApk = Join-Path $probeBuild 'LinkPods-v1.1.apk'
+$probeApk = Join-Path $probeBuild 'LinkPods-v1.2.apk'
 $probeOldStorePass=$env:LINKPODS_STORE_PASSWORD
 $probeOldKeyPass=$env:LINKPODS_KEY_PASSWORD
 try {
@@ -89,7 +89,7 @@ try {
 Invoke-ProbeTool (Join-Path $probeTools 'apksigner.bat') @('verify','--verbose',$probeApk)
 Invoke-ProbeTool 'python' @((Join-Path $probeProject 'tools\standalone_payload.py'),'--verify-apk',$probeApk)
 $probeBadging = & (Join-Path $probeTools 'aapt.exe') dump badging $probeApk
-if ($LASTEXITCODE -ne 0 -or !($probeBadging -match "package: name='lp.pods' versionCode='102' versionName='1.1'") -or ($probeBadging -match 'application-debuggable')) {
+if ($LASTEXITCODE -ne 0 -or !($probeBadging -match "package: name='lp.pods' versionCode='103' versionName='1.2'") -or ($probeBadging -match 'application-debuggable')) {
     throw 'Release APK metadata validation failed'
 }
 $probeBadging

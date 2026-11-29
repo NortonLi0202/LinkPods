@@ -2,17 +2,17 @@
   "schema": 2,
   "name": "LinkPods",
   "product": {
-    "version": "1.1",
-    "version_code": 102,
+    "version": "1.2",
+    "version_code": 103,
     "package": "lp.pods",
     "source": "apps/android",
-    "artifact": "apps/android/build/release/LinkPods-v1.1.apk"
+    "artifact": "apps/android/build/release/LinkPods-v1.2.apk"
   },
-  "release_state": "v1_1_prerelease",
+  "release_state": "v1_2_prerelease",
   "public_release": true,
   "goal_complete": false,
   "device_validation": "not_complete",
   "device_actions_authorized_by_this_workflow": false,
-  "release_notes": "docs/release/v1.1.md",
+  "release_notes": "docs/release/v1.2.md",
   "issues": "docs/issues/README.md"
 }
