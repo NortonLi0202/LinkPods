@@ -43,7 +43,7 @@ final class LinkPodsUi {
     }
 
     static final String HOME="设备", CONNECTION="连接与诊断", SETTINGS="设置与日志";
-    private static final String VERSION_LABEL="LinkPods v1.1 (build 102)";
+    private static final String VERSION_LABEL="LinkPods v1.2 (build 103)";
 
     private final Activity activity;
     private final Actions actions;

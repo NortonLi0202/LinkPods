@@ -4,7 +4,7 @@
 
 **LinkPods** is a native AirPods companion application for Android, built with a focus on Samsung Galaxy devices and One UI integration. Instead of spoofing AirPods as Galaxy Buds or requiring Root by default, it separates standalone AACP earbud control, exact-matched compatibility bridging, and cross-device audio handoff into modular layers for reliable daily use.
 
-> **Current Status**: The current version is the **v1.1 / build102 (`lp.pods`) prerelease**, with APKs and checksums available from [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.1). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Phase 1 work for standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, and multi-generation model capability gating is implemented in source and covered by host tests; physical-device validation of actual earbud audio, bidirectional handoff, and cross-device stability (starting with the `SM-X810` baseline) is still pending. See [v1.1 Release Notes](docs/release/v1.1.md) and [Known Issues](docs/issues/README.md) for details.
+> **Current Status**: The current version is the **v1.2 / build103 (`lp.pods`) prerelease**, with APKs and checksums available from [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart-routing yield handling, and multi-generation model capability gating are implemented in source and covered by host tests; physical-device validation of actual earbud audio, bidirectional handoff, and cross-device stability (starting with the `SM-X810` baseline) is still pending. See [v1.2 Release Notes](docs/release/v1.2.md) and [Known Issues](docs/issues/README.md) for details.
 
 ## Features
 
@@ -48,7 +48,7 @@ python tools/project.py check --with-local-inputs
 
 ## Documentation
 
-- [v1.1 Release Notes](docs/release/v1.1.md) — Changelog, installation notes, and current limitations
+- [v1.2 Release Notes](docs/release/v1.2.md) — Changelog, installation notes, and current limitations
 - [Known Issues & Acceptance Matrix](docs/issues/README.md) — Open items and the `SM-X810` test matrix
 - [AirPods Models](docs/airpods-models.md) — AACP model registry and capability gating rules
 - [Architecture & Adapters](docs/adapters.md) — Direct-first connection decisions and adapter matching

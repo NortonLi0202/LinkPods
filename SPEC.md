@@ -2,7 +2,7 @@
 
 本规格描述 LinkPods 当前源码的可见行为与验收边界，用于开发与回归。模块实现与边界见 [ARCHITECTURE.md](ARCHITECTURE.md)，领域术语见 [GLOSSARY.md](GLOSSARY.md)，维护约束见 [AGENTS.md](AGENTS.md)，专题文档索引见 [docs/README.md](docs/README.md)。
 
-> **当前状态与真机边界**：当前源码基线为 `v1.1 / build102` 预发布，尚无声明稳定支持的生产配置。本规格记录的“当前源码行为”不等于已在所有目标设备上完成耳机实际听感、双向音频或跨设备稳定性真机验收；真机验收状态以 [docs/issues/README.md](docs/issues/README.md) 与当前版本说明 [docs/release/v1.1.md](docs/release/v1.1.md) 为准。仓库仅保存源码与必要构建资源，不包含个人设备运行状态。
+> **当前状态与真机边界**：当前源码基线为 `v1.2 / build103` 预发布，尚无声明稳定支持的生产配置。本规格记录的“当前源码行为”不等于已在所有目标设备上完成耳机实际听感、双向音频或跨设备稳定性真机验收；真机验收状态以 [docs/issues/README.md](docs/issues/README.md) 与当前版本说明 [docs/release/v1.2.md](docs/release/v1.2.md) 为准。仓库仅保存源码与必要构建资源，不包含个人设备运行状态。
 
 ## 1. 产品与平台范围
 
