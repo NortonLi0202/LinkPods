@@ -4,7 +4,7 @@
 
 **LinkPods** is an Android companion for AirPods, with a focus on Samsung Galaxy devices and One UI. It uses AACP for earbud controls and can request audio handoff between devices.
 
-> **Current Status**: The current version is the **v1.2 / build103 (`lp.pods`) prerelease**, with APKs and checksums available from [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart-routing yield handling, and multi-generation model capability gating are implemented in source and covered by host tests; physical-device validation of actual earbud audio, bidirectional handoff, and cross-device stability (starting with the `SM-X810` baseline) is still pending. See [v1.2 Release Notes](docs/release/v1.2.md) and [Known Issues](docs/issues/README.md) for details.
+> **Current Status**: The source tree targets **v1.3 / build104 (`lp.pods`)**, currently in development. The v1.2 prerelease APK and checksum are available from [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart-routing yield handling, and multi-generation model capability gating are implemented in source and covered by host tests; physical-device validation of actual earbud audio, bidirectional handoff, and cross-device stability (starting with the `SM-X810` baseline) is still pending. See [v1.2 Release Notes](docs/release/v1.2.md) and [Known Issues](docs/issues/README.md) for details.
 
 ## First use
 
@@ -54,6 +54,7 @@ python tools/project.py check --with-local-inputs
 
 ## Documentation
 
+- [v1.3 Development Notes](docs/release/v1.3.md) — Keep audio local, notification controls and handshake diagnostics
 - [v1.2 Release Notes](docs/release/v1.2.md) — Changelog, installation notes, and current limitations
 - [Known Issues & Acceptance Matrix](docs/issues/README.md) — Open items and the `SM-X810` test matrix
 - [AirPods Models](docs/airpods-models.md) — AACP model registry and capability gating rules

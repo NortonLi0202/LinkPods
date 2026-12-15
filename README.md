@@ -4,7 +4,7 @@
 
 **LinkPods** 是面向 Android 的 AirPods 伴侣应用，重点适配三星 Galaxy 与 One UI。它通过 AACP 控制耳机，并可根据播放状态尝试与其他设备交接音频。
 
-> **当前状态**：当前版本为 **v1.2 / build103（`lp.pods`）预发布**，APK 与校验文件见 [GitHub Release](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2)。Git 仅收录源码及必要构建资源，不收录旧实验历史、APK、私钥或设备日志。独立控制会话（`CONTROL_ONLY`）、路由副作用隔离、双向智能路由让出闭环与多代型号能力门控已完成源码实现与主机测试；耳机实际听感、双向音频与跨设备稳定性真机验收（以 `SM-X810` 为首轮基线）仍在进行中。详见 [v1.2 说明](docs/release/v1.2.md) 与 [已知问题](docs/issues/README.md)。
+> **当前状态**：当前源码为 **v1.3 / build104（`lp.pods`）开发版**，尚未发布。[v1.3 变更说明](docs/release/v1.3.md)列出新增功能。v1.2 预发布 APK 与校验文件见 [GitHub Release](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2)。Git 仅收录源码及必要构建资源，不收录旧实验历史、APK、私钥或设备日志。独立控制会话（`CONTROL_ONLY`）、路由副作用隔离、双向智能路由让出闭环与多代型号能力门控已完成源码实现与主机测试；耳机实际听感、双向音频与跨设备稳定性真机验收（以 `SM-X810` 为首轮基线）仍在进行中。详见 [v1.2 说明](docs/release/v1.2.md) 与 [已知问题](docs/issues/README.md)。
 
 ## 第一次使用
 
@@ -56,6 +56,7 @@ python tools/project.py check --with-local-inputs
 
 ## 文档导航
 
+- [v1.3 开发版说明](docs/release/v1.3.md) — 保持在本机、通知操作和握手诊断
 - [v1.2 版本说明](docs/release/v1.2.md) — 更新内容、安装说明与已知限制
 - [已知问题与验收矩阵](docs/issues/README.md) — 待验证场景与 `SM-X810` 测试矩阵
 - [多代型号说明](docs/airpods-models.md) — AACP 型号注册表与能力门控规则
