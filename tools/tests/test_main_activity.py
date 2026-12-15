@@ -12,6 +12,7 @@ STUBS = {
     'android/Manifest.java': '''package android;
 public class Manifest { public static class permission {
  public static final String BLUETOOTH_CONNECT="android.permission.BLUETOOTH_CONNECT";
+ public static final String BLUETOOTH_SCAN="android.permission.BLUETOOTH_SCAN";
  public static final String POST_NOTIFICATIONS="android.permission.POST_NOTIFICATIONS";
 }}''',
     'android/content/pm/PackageManager.java': 'package android.content.pm; public class PackageManager {public static final int PERMISSION_GRANTED=0,PERMISSION_DENIED=-1;}',
@@ -332,6 +333,8 @@ final class LinkPodsUi {
   void stopConnection();void stopHandoff();void checkEnvironment();void prepareBridge();
   boolean setSetting(int id,int value);String deviceName();String connectionStatus();
   void runPrimaryAction(StatusSummary.PrimaryAction action);
+  default boolean isBleBatteryEnabled(){return false;}
+  default void setBleBatteryEnabled(boolean enabled){}
  }
  final TextView environmentStatus,logOutput;
  final Actions actions;
@@ -347,6 +350,7 @@ final class LinkPodsUi {
  void bindAudio(SamsungAudioSnapshot s){}
  void bindCapabilities(ConnectionPolicy.Snapshot c,boolean m){}
  void bindSummary(StatusSummary s){}
+ void bindBleBattery(BleBatteryPolicy.Snapshot s){}
  void bindRuntimeFlags(boolean bt,boolean media,boolean notif,boolean autoStart,boolean autoStartSuppressed){this.lastNotifGranted=notif;}
 }''',
     PACKAGE + 'RootEnvironment.java': '''package local.airpods.handoffprobe;
@@ -376,6 +380,18 @@ class RootEnvironment {
   p.access=new RootAccess.Result(nextStatus);
   return p;
  }
+}''',
+    PACKAGE + 'BleBatteryScanner.java': '''package local.airpods.handoffprobe;
+final class BleBatteryScanner {
+ interface Listener { void onBleBatteryUpdated(BleBatteryPolicy.Snapshot snapshot); }
+ private final BleBatteryPolicy policy=new BleBatteryPolicy();
+ BleBatteryScanner(android.content.Context c,Listener l){}
+ void setEnabled(boolean e){policy.setEnabled(e);}
+ void setTarget(String a,AirPodsModels.Model m){policy.setTarget(a,BleBatteryParser.productIdForModel(m));}
+ boolean hasPermission(){return false;}
+ BleBatteryPolicy.Snapshot snapshot(String a){return policy.snapshot(a,0L);}
+ void start(){}
+ void stop(){}
 }''',
     PACKAGE + 'AapProbe.java': '''package local.airpods.handoffprobe;
 class AapProbe {
@@ -641,7 +657,7 @@ class MainActivityBridgeTests(unittest.TestCase):
                      'PeerRoutingPolicy', 'DeviceConfig', 'ConnectionPolicy', 'RequestGate',
                      'RootAccess', 'RoutingPackets', 'AapPackets', 'SmartRouting',
                      'EarbudCommands', 'EarbudSnapshot', 'AirPodsModels',
-                     'AirPodsInformation', 'BackendPolicy')
+                     'AirPodsInformation', 'BackendPolicy', 'BleBatteryParser', 'BleBatteryPolicy')
             files += [str(package / (name + '.java')) for name in names]
             compiled = subprocess.run([javac, '-encoding', 'UTF-8', '-d', str(output), *files],
                                       capture_output=True, text=True, timeout=30)

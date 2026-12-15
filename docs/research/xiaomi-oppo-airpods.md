@@ -104,18 +104,12 @@ AirPods 的协议解析与控制逻辑**不在 Linux 内核中**，而位于 And
 4. **入耳检测暂停/续播防误触与对话感知音量平滑思路（应用层实现）**（`[尚未实现]`）
    - **可复用方案**：借鉴 OPPO `AirPodsMediaController` 的状态保护逻辑——若 LinkPods 未来作为可选开关提供入耳检测自动暂停/恢复，应记录 `mIPausedTheMedia`（只恢复由自身暂停的播放）并设置 `AUTO_PLAY_THRESHOLD`（摘下超时不再自动续播）；对话感知触发时可走应用层 `AudioManager` 渐降与恢复音量。须严格遵守 [SPEC.md](../../SPEC.md) 的模式隔离原则：`CONTROL_ONLY` 默认不得主动暂停媒体，该类能力仅作为显式可选开关提供。
 
-5. **型号码参考补全、自动建链轻微延迟与 OEM 通道冲突诊断**（`[尚未实现]`）
-   - **型号码参考**：OPPO 原厂 `MODEL_MAP` 明确列出了 AirPods Max Lightning（`A2096`）与 USB-C（`A3184`），可供后续扩展 [AirPodsModels.java](../../apps/android/src/local/airpods/handoffprobe/AirPodsModels.java) 时核对（纳入前须完成真机 `INFORMATION` 布局与实际能力验证）。
-   - **自动启动建链退避**：借鉴 `BtHold.java` 实测经验，避免在系统刚连上蓝牙的 0 ms 瞬间抢连 `0x1001` 以防吞掉 AirPods 连接提示音或撞上 OEM 原生初始化；保持 LinkPods 现有的单连接 + 有限次（1 次 5 s）重试策略，绝不改成高频抢链循环。
-   - **诊断提示增强**：当系统能正常听歌（甚至系统设置能切换降噪），但 LinkPods 握手失败或立刻 EOF 时，在连接诊断中明确将“系统自带蓝牙服务（如 OPPO `AirPodsManager` / 小米 `com.xiaomi.bluetooth`）可能已占用 `0x1001` 通道”列为候选原因。
+5. **型号码参考补全、自动建链轻微延迟与 OEM 通道冲突诊断**（建链延迟与 OEM 通道占用诊断 `[已进入 v1.3 源码并过主机测试，待真机验证]`；AirPods Max 型号码纳入 `[尚未实现]`）
+   - **已实现**：[HandoffService.java](../../apps/android/src/local/airpods/handoffprobe/HandoffService.java) / [ControlSession.java](../../apps/android/src/local/airpods/handoffprobe/ControlSession.java) / [AapProbe.java](../../apps/android/src/local/airpods/handoffprobe/AapProbe.java) 已对蓝牙事件自动启动的直连会话增加 800 ms 退避；[ConnectionPolicy.java](../../apps/android/src/local/airpods/handoffprobe/ConnectionPolicy.java) 已在重试后仍无握手回应或连接失败时明确提示可能是系统自带耳机服务占用了控制通道（主机测试见 `ConnectionPolicyTest.java`）。
+   - **待验证项**：OPPO 原厂 `MODEL_MAP` 列出的 AirPods Max Lightning（`A2096`）与 USB-C（`A3184`），纳入 [AirPodsModels.java](../../apps/android/src/local/airpods/handoffprobe/AirPodsModels.java) 前仍须完成真机 `INFORMATION` 布局与实际能力验证。
 
-### 4.2 第二类：免 Root 降级层可借鉴方案（对应 [rootless-airpods.md](../design/rootless-airpods.md) N05，`[尚未实现]`）
-
-- **前台 / 按需 BLE `0x004C`（`0x07 0x19`）广播电量读取**：
-  - 无法复用小米的蓝牙栈直推 `onAppleScanResult`，需基于标准 `BluetoothLeScanner` 按需申请扫描权限。
-  - **避开 HyperOS 硬件过滤坑**：借鉴 CAPod `#603`，在扫描配置中提供关闭硬件卸载过滤（Offloaded Filtering）改用软件过滤的兼容选项，防止音频连接后广播更新中断。
-  - **严控归属与防串扰**：参考 `HyperPods-X` `AdvertisementParser.java`，AirPods 充电盒广播使用轮换随机地址（RPA），免 Root 无 IRK / Proximity Key 时多副同型号设备无法可靠区分，必须严格执行 N05 原则——归属不明、多副冲突或数据过期时显示“未知”，且广播电量绝不解锁降噪控制或自动交接。
-  - **避免双弹窗**：当系统已自带连接弹窗时，允许用户关闭应用侧开盖提醒。
+### 4.2 第二类：免 Root 降级层可借鉴方案（对应 [rootless-airpods.md](../design/rootless-airpods.md) N05，`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+- **已实现**：新增 [BleBatteryParser.java](../../apps/android/src/local/airpods/handoffprobe/BleBatteryParser.java)、[BleBatteryPolicy.java](../../apps/android/src/local/airpods/handoffprobe/BleBatteryPolicy.java) 与前台按需扫描器 [BleBatteryScanner.java](../../apps/android/src/local/airpods/handoffprobe/BleBatteryScanner.java)（默认关闭，设置页按需开启并申请 `BLUETOOTH_SCAN` `neverForLocation`，默认启用软件过滤避开 HyperOS CAPod `#603` 硬件卸载过滤丢包，多副同型号冲突报 `AMBIGUOUS`、30 秒过期失效、切目标清空，绝不解锁降噪或交接）；主机测试见 `apps/android/tests/BleBatteryPolicyTest.java`。
 
 ### 4.3 第三类：明确不可复用 / 不可照搬的能力边界
 

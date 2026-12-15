@@ -84,7 +84,11 @@ public final class ConnectionPolicy {
             return Action.PREPARE_BRIDGE;
         }
         if (!bridge && !compatibilityRequired && !detail.isEmpty()) {
-            fail("直连握手未完成：" + detail + "；请检查系统蓝牙连接后重试");
+            boolean possibleOemContention = detail.contains("未收到握手回应") || detail.contains("蓝牙通道连接失败");
+            fail("直连握手未完成：" + detail
+                    + (possibleOemContention
+                        ? "；若系统音频正常，可能是系统自带耳机服务占用了控制通道，请检查系统蓝牙设置后重试"
+                        : "；请检查系统蓝牙连接后重试"));
             return Action.NONE;
         }
         fail(bridge?"桥接后的控制通道握手失败":fallbackUsed?"直连握手失败；本次服务的已有 Root 回退已用尽":"直连握手未完成；可重试或手动准备桥接，未请求 Root");return Action.NONE;

@@ -24,6 +24,8 @@ final class AapProbe {
     private volatile BluetoothSocket socket;
     private volatile boolean running;
     private volatile boolean stopped;
+    private volatile long initialConnectDelayMs;
+    private final Object delayLock = new Object();
     private Listener listener;
     private String detail = "蓝牙接口初始化失败";
     private boolean transientIo;
@@ -71,6 +73,7 @@ final class AapProbe {
         if(expected!=null)schedule(expected,AapPackets.notifications(),300);
     }
     boolean isRunning() { return running; }
+    void setInitialConnectDelayMs(long delayMs) { initialConnectDelayMs = Math.max(0L, delayMs); }
 
     void start() {
         lastFailure=Failure.OTHER;
@@ -91,7 +94,20 @@ final class AapProbe {
                         logger.write("AAP_APP_LOCAL_API_FAILED：" + error.getClass().getSimpleName() + ": " + error.getMessage());
                         return;
                     }
-                    received = attempt(false);
+                    long delayMs = initialConnectDelayMs;
+                    if (delayMs > 0 && !stopped) {
+                        logger.write("AAP_CONNECT_DELAY ms=" + delayMs);
+                        synchronized (delayLock) {
+                            long endAt = System.currentTimeMillis() + delayMs;
+                            while (!stopped) {
+                                long remain = endAt - System.currentTimeMillis();
+                                if (remain <= 0) break;
+                                try { delayLock.wait(remain); }
+                                catch (InterruptedException ignored) { break; }
+                            }
+                        }
+                    }
+                    if (!stopped) received = attempt(false);
                     if (!received && !stopped) received=attempt(true);
                 } finally {
                     running = false;
@@ -109,6 +125,7 @@ final class AapProbe {
 
     void stop() {
         stopped = true;
+        synchronized (delayLock) { delayLock.notifyAll(); }
         timer.removeCallbacksAndMessages(null);
         close(socket);
         writer.shutdownNow();

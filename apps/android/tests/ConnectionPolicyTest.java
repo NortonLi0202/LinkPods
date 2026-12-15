@@ -133,6 +133,14 @@ public final class ConnectionPolicyTest {
         action(p.ended(p.generation(),TARGET,false),ConnectionPolicy.Action.NONE);
         expect(p.snapshot(TARGET).phase==ConnectionPolicy.Phase.FAILED,
             "stop clears prior directWorked/bridge flags before new direct session");
+        p=new ConnectionPolicy();
+        action(p.start(TARGET,false),ConnectionPolicy.Action.CONNECT_DIRECT);
+        action(p.ended(p.generation(),TARGET,false,true,"未收到握手回应",true),ConnectionPolicy.Action.RECONNECT);
+        action(p.retry(p.generation(),TARGET),ConnectionPolicy.Action.CONNECT_DIRECT);
+        action(p.ended(p.generation(),TARGET,false,true,"未收到握手回应",true),ConnectionPolicy.Action.NONE);
+        expect(p.snapshot(TARGET).phase==ConnectionPolicy.Phase.FAILED
+                && p.snapshot(TARGET).description.contains("系统自带耳机服务占用了控制通道"),
+            "repeated handshake silence surfaces OEM channel contention hint without requesting Root");
         System.out.println("PASS: direct-first, bounded bridge fallback, reconnect, failures and stale completion");
     }
 }
