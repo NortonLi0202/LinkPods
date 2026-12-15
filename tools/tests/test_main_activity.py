@@ -249,10 +249,13 @@ public class BluetoothDevice {
  public static final String ACTION_ACL_CONNECTED="android.bluetooth.device.action.ACL_CONNECTED";
  public static final String ACTION_ACL_DISCONNECTED="android.bluetooth.device.action.ACL_DISCONNECTED";
  private final String address,name;
- public BluetoothDevice(String a){this(a,"AirPods");}
- public BluetoothDevice(String a,String n){address=a;name=n;}
+ public BluetoothDevice(String a){this(a,"AirPods",null);}
+ public BluetoothDevice(String a,String n){this(a,n,null);}
+ private final Object[] uuids;
+ public BluetoothDevice(String a,String n,Object[] u){address=a;name=n;uuids=u;}
  public String getAddress(){return address;}
  public String getName(){return name;}
+ public Object[] getUuids(){return uuids;}
  @Override public boolean equals(Object o){return o instanceof BluetoothDevice&&address.equalsIgnoreCase(((BluetoothDevice)o).address);}
 }''',
     'android/bluetooth/BluetoothAdapter.java': '''package android.bluetooth;
@@ -588,6 +591,25 @@ public class MainActivityTest {
    api36RuntimeDenied.onDestroy();
   } finally {
    Build.VERSION.SDK_INT=savedSdk;
+  }
+
+  // Renamed AirPods identified by Apple AAP SDP UUID must be preferred over name-only match.
+  MainActivity uuidPicker=new MainActivity();
+  java.util.List<BluetoothDevice> savedBonded=new java.util.ArrayList<>(BluetoothAdapter.bonded);
+  try {
+   BluetoothAdapter.bonded.clear();
+   BluetoothAdapter.bonded.add(new BluetoothDevice("AA:BB:CC:DD:EE:11","Fake AirPod Speaker"));
+   BluetoothAdapter.bonded.add(new BluetoothDevice("AA:BB:CC:DD:EE:22","我的耳机",new Object[]{AapPackets.AAP_UUID}));
+   uuidPicker.services.put(BluetoothManager.class,new BluetoothManager());
+   uuidPicker.services.put(NotificationManager.class,new NotificationManager());
+   createActivity(uuidPicker,null);
+   android.widget.Spinner uuidSpinner=(android.widget.Spinner)get(uuidPicker,"picker");
+   expect(uuidSpinner.getSelectedItemPosition()==1,
+    "AAP SDP UUID auto-selects renamed AirPods ahead of name-only device");
+   uuidPicker.onDestroy();
+  } finally {
+   BluetoothAdapter.bonded.clear();
+   BluetoothAdapter.bonded.addAll(savedBonded);
   }
 
   System.out.println("PASS: main activity bridge preparation and session lifecycle recovery");

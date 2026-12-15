@@ -157,6 +157,10 @@ final class ControlSession {
         if (write == null) return false;
         boolean queued = handler.post(() -> {
             if (!isCurrentSession(generation, active)) return;
+            if (write.prerequisite != null) {
+                active.sendPacketAsync(write.prerequisite, prereqSent ->
+                        logger.write("EARBUD_SETTING_PREREQ id=" + id + " sent=" + prereqSent));
+            }
             active.sendPacketAsync(write.packet, sent -> handler.post(() -> {
                 if (!isCurrentSession(generation, active)) return;
                 if (!sent) {

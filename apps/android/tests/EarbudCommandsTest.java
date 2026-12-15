@@ -122,6 +122,23 @@ public final class EarbudCommandsTest {
         expect(state.snapshot(A,0).supportsListeningMode(4),"observed adaptive capability retained in same session");
         state.receive(control(0x0d,1));
         expect(state.snapshot(A,0).supportsListeningMode(1),"off requires actual observation");
+        expect(Arrays.equals(EarbudCommands.encode(EarbudCommands.OFF_LISTENING_MODE,1),control(0x34,1)),
+            "off listening mode unlock encodes setting 0x34 true");
+        EarbudCommands.PendingWrite offUnlock=state.queueRequest(A,0x0d,1,20000);
+        expect(offUnlock!=null && Arrays.equals(offUnlock.packet,control(0x0d,1))
+            && Arrays.equals(offUnlock.prerequisite,control(0x34,1)),
+            "switching to off queues 0x34 unlock prerequisite when unobserved");
+        state.receive(control(0x0d,1));
+        state.receive(control(0x34,1));
+        EarbudCommands.PendingWrite offUnlocked=state.queueRequest(A,0x0d,1,20100);
+        expect(offUnlocked!=null && offUnlocked.prerequisite==null,
+            "switching to off skips 0x34 prerequisite once already observed enabled");
+        state.receive(control(0x0d,1));
+        state.receive(control(0x34,2));
+        EarbudCommands.PendingWrite offRelocked=state.queueRequest(A,0x0d,1,20200);
+        expect(offRelocked!=null && Arrays.equals(offRelocked.prerequisite,control(0x34,1)),
+            "switching to off re-queues 0x34 prerequisite when disabled by peer/ROM");
+        state.receive(control(0x0d,1));
 
         // Battery payload count=3, each entry [component,reserved,percent,charging,reserved].
         byte[] batteries={4,0,4,0,4,0,3,4,1,73,2,0,2,1,0,1,0,8,1,100,2,0};

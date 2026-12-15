@@ -4,6 +4,8 @@ import java.util.Arrays;
 
 /** Session initialization wire fixtures, compared with pinned LibrePods AACPManager. */
 final class AapPackets {
+    static final String AAP_UUID = "74ec2172-0bad-4d01-8f77-997b2be0722a";
+    static final String ALT_AAP_UUID = "4715650b-5e9d-4ac2-b898-a4fc0aa5df78";
     static final class Step {
         final long delayMs;
         final byte[] packet;

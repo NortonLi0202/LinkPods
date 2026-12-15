@@ -189,3 +189,72 @@ class AapSchedulerTests(unittest.TestCase):
             self.assertEqual(compile_result.returncode, 0, compile_result.stderr)
             result = subprocess.run([java, '-cp', str(root), 'local.airpods.handoffprobe.AapSchedulerTest'], capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_socket_constructor_fallback_when_device_factory_missing(self):
+        jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None
+        javac = str(jdk / 'javac.exe') if jdk else shutil.which('javac')
+        java = str(jdk / 'java.exe') if jdk else shutil.which('java')
+        if not javac or not java:
+            self.skipTest('JDK required')
+        fallback_stubs = dict(STUBS)
+        fallback_stubs['android/os/ParcelUuid.java'] = '''package android.os;
+public class ParcelUuid {
+ public final String value;
+ private ParcelUuid(String v){value=v;}
+ public static ParcelUuid fromString(String v){return new ParcelUuid(v);}
+ @Override public String toString(){return value;}
+}'''
+        fallback_stubs['android/bluetooth/BluetoothDevice.java'] = '''package android.bluetooth;
+public class BluetoothDevice {}'''
+        fallback_stubs['android/bluetooth/BluetoothSocket.java'] = '''package android.bluetooth;
+import java.io.*;
+import android.os.ParcelUuid;
+public class BluetoothSocket {
+ public static volatile int ctorCalls;
+ public static volatile int lastType,lastPsm;
+ public static volatile String lastUuid;
+ public volatile boolean closed;
+ public BluetoothSocket(BluetoothDevice d,int type,boolean auth,boolean encrypt,int psm,ParcelUuid uuid){
+  ctorCalls++; lastType=type; lastPsm=psm; lastUuid=uuid==null?null:uuid.toString();
+ }
+ public boolean isConnected(){return !closed;}
+ public void connect(){}
+ public void close(){closed=true;}
+ public InputStream getInputStream(){return new ByteArrayInputStream(new byte[]{1,0,0,0});}
+ public OutputStream getOutputStream(){return new ByteArrayOutputStream();}
+}'''
+        fallback_stubs['local/airpods/handoffprobe/AapSchedulerTest.java'] = '''package local.airpods.handoffprobe;
+import android.bluetooth.*;
+import java.util.concurrent.*;
+public class AapSchedulerTest {
+ static void expect(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
+ public static void main(String[] args) throws Exception {
+  CountDownLatch ready=new CountDownLatch(1),ended=new CountDownLatch(1);
+  AapProbe probe=new AapProbe(new BluetoothDevice(),message -> {},new AapProbe.Listener(){
+   public void ready(){ready.countDown();}
+   public void packet(byte[] data){}
+   public void ended(){ended.countDown();}
+  });
+  probe.start();
+  expect(ready.await(3,TimeUnit.SECONDS),"constructor fallback should establish AACP handshake");
+  expect(ended.await(3,TimeUnit.SECONDS),"probe finishes cleanly after EOF");
+  expect(BluetoothSocket.ctorCalls>=1,"hidden BluetoothSocket constructor was invoked");
+  expect(BluetoothSocket.lastType==3 && BluetoothSocket.lastPsm==0x1001
+   && AapPackets.AAP_UUID.equals(BluetoothSocket.lastUuid),
+   "constructor fallback uses TYPE_L2CAP, PSM 0x1001, and AAP UUID");
+ }
+}'''
+        with tempfile.TemporaryDirectory(prefix='linkpods-aap-fallback-') as directory:
+            root = Path(directory)
+            files = []
+            for name, text in fallback_stubs.items():
+                file = root / name
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text, encoding='utf-8')
+                files.append(str(file))
+            package = ROOT / 'apps/android/src/local/airpods/handoffprobe'
+            files += [str(package / name) for name in ('AapProbe.java', 'AapPackets.java', 'AirPodsInformation.java')]
+            compile_result = subprocess.run([javac, '-encoding', 'UTF-8', '-d', str(root), *files], capture_output=True, text=True, timeout=30)
+            self.assertEqual(compile_result.returncode, 0, compile_result.stderr)
+            result = subprocess.run([java, '-cp', str(root), 'local.airpods.handoffprobe.AapSchedulerTest'], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)

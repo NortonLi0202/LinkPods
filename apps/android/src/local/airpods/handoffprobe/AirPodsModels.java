@@ -156,6 +156,7 @@ public final class AirPodsModels {
         switch(settingId) {
             case EarbudCommands.LISTENING_MODE:
             case EarbudCommands.ONE_BUD_ANC:
+            case EarbudCommands.OFF_LISTENING_MODE:
                 return model.supports(Capability.LISTENING_MODE);
             case EarbudCommands.CONVERSATION_AWARENESS:
                 return model.supports(Capability.CONVERSATION_AWARENESS);
@@ -195,6 +196,7 @@ public final class AirPodsModels {
     public static boolean isKnownSetting(int settingId) {
         return settingId==EarbudCommands.LISTENING_MODE
             || settingId==EarbudCommands.ONE_BUD_ANC
+            || settingId==EarbudCommands.OFF_LISTENING_MODE
             || settingId==EarbudCommands.EAR_DETECTION
             || settingId==EarbudCommands.VOLUME_SWIPE
             || settingId==EarbudCommands.PERSONALIZED_VOLUME

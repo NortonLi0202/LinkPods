@@ -969,7 +969,9 @@ public final class HandoffService extends Service {
         if (RoutingPackets.header(data, data.length, 0x0e) && data.length >= 13) {
             sourceMac = RoutingPackets.audioSourceMac(data);
             sourceType = data[12] & 255;
-            log("AUDIO_SOURCE mac=" + sourceMac + " type=" + sourceType + " local=" + selfMac.equalsIgnoreCase(sourceMac));
+            boolean hasLocalIdentity = BluetoothAdapter.checkBluetoothAddress(selfMac);
+            log("AUDIO_SOURCE mac=" + sourceMac + " type=" + sourceType
+                    + " local=" + (hasLocalIdentity && selfMac.equalsIgnoreCase(sourceMac)));
             boolean activeSource = sourceType != 0
                     && BluetoothAdapter.checkBluetoothAddress(sourceMac)
                     && !"00:00:00:00:00:00".equals(sourceMac);
@@ -979,15 +981,22 @@ public final class HandoffService extends Service {
             }
             // Idle-source gaps of any length still belong to the last local stream; a switch
             // straight to the peer is a takeover, not a reason to keep the tablet attached.
-            boolean wasLocal = selfMac.equalsIgnoreCase(lastActiveSourceMac);
-            if (selfMac.equalsIgnoreCase(sourceMac)) {
+            boolean wasLocal = hasLocalIdentity && selfMac.equalsIgnoreCase(lastActiveSourceMac);
+            if (hasLocalIdentity && selfMac.equalsIgnoreCase(sourceMac)) {
                 lastActiveSourceMac = sourceMac;
                 takeoverRetryUsed = false;
                 if (!Boolean.FALSE.equals(owns)) ownershipLostDuringGrace = false;
                 cancelPendingRemoteRelease();
                 return;
             }
-            if (peerMac.isEmpty()) peerMac = sourceMac;
+            if (peerMac.isEmpty()) {
+                if (!hasLocalIdentity) {
+                    log("AUDIO_SOURCE peer-learning skipped: local identity unknown");
+                    cancelPendingRemoteRelease();
+                    return;
+                }
+                peerMac = sourceMac;
+            }
             if (!peerMac.equalsIgnoreCase(sourceMac)) {
                 cancelPendingRemoteRelease();
                 return;

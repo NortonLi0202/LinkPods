@@ -11,7 +11,7 @@ public final class EarbudCommands {
     public static final int LISTENING_MODE=0x0d, MODE_OFF=1, MODE_ANC=2,
         MODE_TRANSPARENCY=3, MODE_ADAPTIVE=4;
     public static final int EAR_DETECTION=0x0a, ONE_BUD_ANC=0x1b, VOLUME_SWIPE=0x25,
-        PERSONALIZED_VOLUME=0x26, CONVERSATION_AWARENESS=0x28;
+        PERSONALIZED_VOLUME=0x26, CONVERSATION_AWARENESS=0x28, OFF_LISTENING_MODE=0x34;
     public static final int MICROPHONE=0x01, CHIME_VOLUME=0x1f, SWIPE_LENGTH=0x23;
     private EarbudCommands() {}
 
@@ -19,7 +19,8 @@ public final class EarbudCommands {
     public static int booleanValue(boolean value) { return value ? 1 : 2; }
     static boolean isBoolean(int id) {
         return id==EAR_DETECTION || id==ONE_BUD_ANC || id==VOLUME_SWIPE
-            || id==PERSONALIZED_VOLUME || id==CONVERSATION_AWARENESS;
+            || id==PERSONALIZED_VOLUME || id==CONVERSATION_AWARENESS
+            || id==OFF_LISTENING_MODE;
     }
     private static boolean valid(int id,int value) {
         if(isBoolean(id)) return value==1 || value==2;
@@ -37,9 +38,14 @@ public final class EarbudCommands {
     static final class PendingWrite {
         final long token;
         final byte[] packet;
+        final byte[] prerequisite;
         PendingWrite(long token, byte[] packet) {
+            this(token, packet, null);
+        }
+        PendingWrite(long token, byte[] packet, byte[] prerequisite) {
             this.token=token;
             this.packet=packet;
+            this.prerequisite=prerequisite;
         }
     }
 
@@ -142,10 +148,14 @@ public final class EarbudCommands {
             if(id==LISTENING_MODE && !supportedMode(value)) return null;
             byte[] bytes=encode(id,value);
             if(bytes==null) return null;
+            byte[] prerequisite = (id==LISTENING_MODE && value==MODE_OFF
+                    && !Integer.valueOf(booleanValue(true)).equals(observed.get(OFF_LISTENING_MODE)))
+                ? encode(OFF_LISTENING_MODE, booleanValue(true))
+                : null;
             long token=++nextToken;
             pending.put(id,new Request(token,value,now+CONFIRM_TIMEOUT_MS));
             status="等待耳机确认设置";
-            return new PendingWrite(token,bytes);
+            return new PendingWrite(token,bytes,prerequisite);
         }
         synchronized void sent(int id,long token) {
             Request current=pending.get(id);
