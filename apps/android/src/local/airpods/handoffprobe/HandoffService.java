@@ -55,6 +55,7 @@ public final class HandoffService extends Service {
     static final String ACTION_KEEP_LOCAL = "local.airpods.handoffprobe.action.KEEP_LOCAL";
     private static final int NOTIFICATION_ID = 42;
     private static final int AUTO_START_BLOCKED_NOTIFICATION_ID = 43;
+    private static final long AUTO_START_CONNECT_DELAY_MS = 800L;
     private volatile SessionMode mode = SessionMode.CONTROL_ONLY;
     private volatile String pendingListeningModeLabel = "";
     private volatile String lastNotificationSignature = "";
@@ -919,7 +920,8 @@ public final class HandoffService extends Service {
         peerPolicy.reset();
         lastMediaState = null;
         lastActiveSourceMac = null;
-        controlSession.connect(target, address, connectionGeneration);
+        controlSession.connect(target, address, connectionGeneration,
+                autoStartedSession ? AUTO_START_CONNECT_DELAY_MS : 0L);
     }
 
     private void receive(byte[] data) {

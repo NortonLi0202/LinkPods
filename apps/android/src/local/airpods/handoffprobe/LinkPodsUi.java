@@ -40,6 +40,8 @@ final class LinkPodsUi {
         boolean setSetting(int id,int value);
         String deviceName(); String connectionStatus();
         void runPrimaryAction(StatusSummary.PrimaryAction action);
+        default boolean isBleBatteryEnabled() { return false; }
+        default void setBleBatteryEnabled(boolean enabled) {}
     }
 
     static final String HOME="设备", CONNECTION="连接与诊断", SETTINGS="设置与日志";
@@ -80,6 +82,8 @@ final class LinkPodsUi {
     private EarbudSnapshot snapshot;
     private SessionStatus sessionStatus;
     private PodControls.GlassSwitch keepLocalSwitch;
+    private PodControls.GlassSwitch bleBatterySwitch;
+    private BleBatteryPolicy.Snapshot bleSnapshot;
     private SamsungAudioSnapshot audioSnapshot;
     private ConnectionPolicy.Snapshot capabilities;
     private boolean mediaGranted;
@@ -513,6 +517,14 @@ final class LinkPodsUi {
         permBluetooth=permissionRow(perms,"附近设备","读取已配对耳机并建立连接",actions::requestNearby);
         permMedia=permissionRow(perms,"媒体播放状态","自动交接需要；耳机控制不依赖此项",actions::openMediaAccess);
         permNotifications=permissionRow(perms,"服务通知","在通知栏显示连接状态与快捷操作",actions::requestNotifications);
+        LinearLayout bleRow=listRow(perms);
+        titled(bleRow,"前台 BLE 广播电量（估算）","仅在应用前台且无控制通道电量时作参考，不解锁降噪或交接",t.ink);
+        bleBatterySwitch=new PodControls.GlassSwitch(activity,t.dark,"前台 BLE 广播电量（估算）",value->{
+            actions.setBleBatteryEnabled(value==1);
+            if(bleBatterySwitch!=null)bleBatterySwitch.bind(actions.isBleBatteryEnabled(),true);
+        });
+        bleRow.addView(bleBatterySwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
+        bleBatterySwitch.bind(actions.isBleBatteryEnabled(),true);
 
         section("运行记录");
         LinearLayout logs=card();
@@ -588,6 +600,43 @@ final class LinkPodsUi {
         if(btFlag==null)bindFlagsToViews();
     }
 
+    void bindBleBattery(BleBatteryPolicy.Snapshot state){
+        bleSnapshot=state;
+        if(bleBatterySwitch!=null)bleBatterySwitch.bind(actions.isBleBatteryEnabled(),true);
+        renderBatteryPills();
+    }
+
+    private void renderBatteryPills(){
+        if(leftPill==null)return;
+        EarbudSnapshot state=snapshot;
+        boolean ready=state!=null && state.ready;
+        boolean useBle=bleSnapshot!=null && bleSnapshot.hasReading() && bleSnapshot.targetAddress.equalsIgnoreCase(target);
+        Integer left=ready && state.leftBattery!=null ? state.leftBattery : (useBle && bleSnapshot.left!=null ? bleSnapshot.left : lastLeft);
+        Integer right=ready && state.rightBattery!=null ? state.rightBattery : (useBle && bleSnapshot.right!=null ? bleSnapshot.right : lastRight);
+        Integer box=ready && state.caseBattery!=null ? state.caseBattery : (useBle && bleSnapshot.caseBattery!=null ? bleSnapshot.caseBattery : lastCase);
+        boolean usedBleForDisplay=useBle && (
+                ((!ready || state.leftBattery==null) && bleSnapshot.left!=null)
+                || ((!ready || state.rightBattery==null) && bleSnapshot.right!=null)
+                || ((!ready || state.caseBattery==null) && bleSnapshot.caseBattery!=null));
+        leftPill.bind(left,ready || usedBleForDisplay);
+        rightPill.bind(right,ready || usedBleForDisplay);
+        casePill.bind(box,ready || usedBleForDisplay);
+        boolean any=left!=null||right!=null||box!=null;
+        if(usedBleForDisplay){
+            batteryHint.setVisibility(View.VISIBLE);
+            batteryHint.setText("BLE 广播估算（约 10% 步进）· 仅电量参考，不解锁控制");
+        } else if(!ready && bleSnapshot!=null && bleSnapshot.status==BleBatteryPolicy.Status.AMBIGUOUS){
+            batteryHint.setVisibility(View.VISIBLE);
+            batteryHint.setText("附近有多副同型号耳机，BLE 归属不明");
+        } else if(!ready && bleSnapshot!=null && bleSnapshot.status==BleBatteryPolicy.Status.PERMISSION_DENIED){
+            batteryHint.setVisibility(View.VISIBLE);
+            batteryHint.setText("未授蓝牙扫描权限，BLE 电量不可用（不影响音频与控制）");
+        } else {
+            batteryHint.setVisibility(ready?View.GONE:View.VISIBLE);
+            batteryHint.setText(any?"电量未更新 · 显示最近一次读数":"连接耳机后显示电量");
+        }
+    }
+
     void bindCapabilities(ConnectionPolicy.Snapshot state,boolean mediaAllowed){
         capabilities=state;mediaGranted=mediaAllowed;
         if(diagCapability!=null)diagCapability.setText(state==null||state.description==null?"控制会话尚未启动":state.description);
@@ -631,12 +680,7 @@ final class LinkPodsUi {
         if(state.ready||state.leftBattery!=null)lastLeft=state.leftBattery;
         if(state.ready||state.rightBattery!=null)lastRight=state.rightBattery;
         if(state.ready||state.caseBattery!=null)lastCase=state.caseBattery;
-        if(leftPill!=null){
-            leftPill.bind(lastLeft,state.ready);rightPill.bind(lastRight,state.ready);casePill.bind(lastCase,state.ready);
-            boolean any=lastLeft!=null||lastRight!=null||lastCase!=null;
-            batteryHint.setVisibility(state.ready?View.GONE:View.VISIBLE);
-            batteryHint.setText(any?"电量未更新 · 显示最近一次读数":"连接耳机后显示电量");
-        }
+        renderBatteryPills();
 
         boolean unconfirmed=state.status!=null&&state.status.contains("未确认");
         if(noise!=null){

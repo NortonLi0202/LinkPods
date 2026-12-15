@@ -68,6 +68,10 @@ final class ControlSession {
     }
 
     void connect(BluetoothDevice device, final String address, final long connectionGeneration) {
+        connect(device, address, connectionGeneration, 0L);
+    }
+
+    void connect(BluetoothDevice device, final String address, final long connectionGeneration, long initialConnectDelayMs) {
         if (stopped || device == null || probe != null || address == null || address.isEmpty()) return;
         if (!address.equalsIgnoreCase(targetAddress)) {
             begin(address);
@@ -123,6 +127,11 @@ final class ControlSession {
             }
         });
         probe = created[0];
+        if (initialConnectDelayMs > 0L) {
+            try {
+                AapProbe.class.getDeclaredMethod("setInitialConnectDelayMs", long.class).invoke(probe, initialConnectDelayMs);
+            } catch (Throwable ignored) {}
+        }
         probe.start();
     }
 

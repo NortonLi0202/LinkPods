@@ -30,6 +30,7 @@ public class MainActivity extends Activity {
     private final ArrayList<BluetoothDevice> devices = new ArrayList<>();
     private BluetoothAdapter adapter;
     private SamsungAudioMonitor localAudioMonitor;
+    private BleBatteryScanner bleBatteryScanner;
     private Spinner picker;
     private TextView status;
     private TextView output;
@@ -128,9 +129,15 @@ public class MainActivity extends Activity {
             @Override public String deviceName() { return selectedName(); }
             @Override public String connectionStatus() { return audioConnectionLabel(); }
             @Override public void runPrimaryAction(StatusSummary.PrimaryAction action) { executePrimaryAction(action); }
+            @Override public boolean isBleBatteryEnabled() { return bleBatteryEnabled(); }
+            @Override public void setBleBatteryEnabled(boolean enabled) { toggleBleBattery(enabled); }
         }, state == null ? null : state.getString("ui_page"));
         status=ui.environmentStatus; output=ui.logOutput;
         localAudioMonitor = new SamsungAudioMonitor(this, handler, audioMonitorListener);
+        bleBatteryScanner = new BleBatteryScanner(this, snap -> handler.post(() -> {
+            if (!destroyed && visible && ui != null) refreshControls();
+        }));
+        bleBatteryScanner.setEnabled(bleBatteryEnabled());
         if(Build.VERSION.SDK_INT>=33) {
             backCallback=()->{if(ui==null || !ui.back())finish();};
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,backCallback);
@@ -212,6 +219,10 @@ public class MainActivity extends Activity {
         ui.bindAudio(audioSnap);
         ui.bindCapabilities(caps, mediaOk);
         ui.bindSummary(summary);
+        if (bleBatteryScanner != null) {
+            bleBatteryScanner.setTarget(address, observed.model);
+            ui.bindBleBattery(bleBatteryScanner.snapshot(address));
+        }
         ui.bindRuntimeFlags(hasPermission(), mediaOk, notificationPermissionGranted(),
                 BluetoothAutoStartReceiver.isAutoStartOptedIn(this),
                 BluetoothAutoStartReceiver.isAutoStartSuppressed());
@@ -299,6 +310,7 @@ public class MainActivity extends Activity {
         super.onStart();
         syncWithRunningService(false);
         syncLocalAudioMonitor();
+        syncBleBatteryScanner();
         refreshStatus();
         refreshControls();
         handleNotificationAction(getIntent());
@@ -311,6 +323,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onStop() {
         if (localAudioMonitor != null) localAudioMonitor.stop();
+        if (bleBatteryScanner != null) bleBatteryScanner.stop();
         super.onStop();
     }
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -339,8 +352,44 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         if (requestCode == 1) {
             if (hasPermission()) initialize(); else log("请允许附近设备权限以连接耳机。");
+        } else if (requestCode == 3) {
+            syncBleBatteryScanner();
+            if (bleBatteryScanner != null && !bleBatteryScanner.hasPermission()) {
+                log("未授予蓝牙扫描权限：跳过 BLE 广播电量补充，不影响系统音频与控制。");
+            }
         }
         refreshStatus();refreshControls();
+    }
+
+    private boolean bleBatteryEnabled() {
+        return getSharedPreferences("devices", MODE_PRIVATE).getBoolean("ble_battery_enabled", false);
+    }
+
+    private void toggleBleBattery(boolean enabled) {
+        getSharedPreferences("devices", MODE_PRIVATE).edit().putBoolean("ble_battery_enabled", enabled).apply();
+        if (bleBatteryScanner != null) bleBatteryScanner.setEnabled(enabled);
+        if (enabled && Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN}, 3);
+        } else {
+            syncBleBatteryScanner();
+        }
+        refreshControls();
+    }
+
+    private void syncBleBatteryScanner() {
+        if (bleBatteryScanner == null) return;
+        boolean enabled = bleBatteryEnabled();
+        bleBatteryScanner.setEnabled(enabled);
+        if (destroyed || !enabled) {
+            bleBatteryScanner.stop();
+            return;
+        }
+        BluetoothDevice target = hasPermission() ? selected() : null;
+        String address = target == null ? "" : target.getAddress();
+        EarbudSnapshot observed = address.isEmpty() ? null : HandoffService.earbudSnapshot(address);
+        bleBatteryScanner.setTarget(address, observed == null ? null : observed.model);
+        bleBatteryScanner.start();
     }
 
     private void initialize() {

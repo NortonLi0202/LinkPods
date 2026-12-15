@@ -45,7 +45,7 @@ flowchart TD
 
 **身份依赖**　`MainActivity` 可复用保存的本机地址，`RootEnvironment` 在明确检查环境或准备桥接时有读取地址的路径。控制通道可以在本机地址为空时启动，但 `DeviceConfig.choosePeer`、`announcePeers` 和 `mediaInformation` 各有身份条件。首次安装与保留数据的覆盖安装应分开验证。
 
-[免 Root 上手与系统共存方案](docs/design/rootless-airpods.md)中的 BLE 数据源和厂商接口复用尚未接入上述调用路径。
+[免 Root 上手与系统共存方案](docs/design/rootless-airpods.md)中的前台 BLE 电量降级层（`BleBatteryParser` / `BleBatteryPolicy` / `BleBatteryScanner`）已作为与 AACP 控制通道解耦的只读 UI 补充接入 `MainActivity` 与 `LinkPodsUi`（默认关闭，不参与控制与路由）；厂商接口复用尚未接入。
 
 ## 3. 适配与安全边界
 
