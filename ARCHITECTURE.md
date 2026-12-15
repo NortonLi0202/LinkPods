@@ -32,6 +32,21 @@ flowchart TD
     Compat -->|"命中适配 + 已有/授权 Root"| Bridge["native/bluetooth 兼容桥接"]
 ```
 
+### 从现象定位源码
+
+下表中的类位于 [Android 源码目录](apps/android/src/local/airpods/handoffprobe/)。先按问题定位入口，再查相应的[主机模拟测试](tools/tests/)和[策略测试](apps/android/tests/)。
+
+| 现象 | 调用路径与关键判断 | 回归入口 |
+| --- | --- | --- |
+| 全新安装找不到耳机 | `MainActivity` 读取已配对列表，`DeviceConfig.create` 要求目标地址有效，允许本机与对端地址为空 | `test_main_activity.py`、`DeviceConfigTest.java` |
+| 已配对但握手失败 | `AapProbe` 尝试通道并等待回应 → `ControlSession` 丢弃旧会话回调 → `ConnectionPolicy.ended` 决策 → `HandoffService.applyConnection` 执行 | `test_aap_probe.py`、`test_control_session.py`、`ConnectionPolicyTest.java` |
+| 控制就绪但交接不生效 | `PlaybackWatch` 报告播放变化，`RoutingPolicy` 记录待处理 TAKE，`HandoffService.finishPendingTake` 检查通道、对端与目标输出 | `test_playback_watch.py`、`RoutingTest.java` |
+| 直播被暂停或媒体断开 | `HandoffService.receive` 处理所有权、对端消息和音源，`release` 决定是否让出，`AudioLinkPolicy` 决定 A2DP 动作。另查冷却期的播放器回调 | `test_handoff_service.py`、`AudioLinkTest.java` |
+
+**身份依赖**　`MainActivity` 可复用保存的本机地址，`RootEnvironment` 在明确检查环境或准备桥接时有读取地址的路径。控制通道可以在本机地址为空时启动，但 `DeviceConfig.choosePeer`、`announcePeers` 和 `mediaInformation` 各有身份条件。首次安装与保留数据的覆盖安装应分开验证。
+
+[免 Root 上手与系统共存方案](docs/design/rootless-airpods.md)中的 BLE 数据源和厂商接口复用尚未接入上述调用路径。
+
 ## 3. 适配与安全边界
 
 - **精确匹配优先**：运行时先按模块路径 + SHA-256 + BuildID 匹配 `exact` 适配；仅在未命中时允许回退到同一模块至多一个实验性 `prologue` 适配。绝不默认采用第一项或按 Android 大版本猜测。

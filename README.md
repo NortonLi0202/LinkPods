@@ -2,9 +2,17 @@
 
 简体中文 | [English](README.en.md)
 
-**LinkPods** 是一款面向 Android（重点适配三星 Galaxy 与 One UI）的原生 AirPods 伴侣应用。它不通过伪装成 Galaxy Buds 或强制依赖 Root 来工作，而是将独立的 AACP 耳机控制、按需匹配的兼容桥接与跨设备音频交接分层解耦，让 AirPods 在 Android 上获得清晰、可控的原生使用体验。
+**LinkPods** 是面向 Android 的 AirPods 伴侣应用，重点适配三星 Galaxy 与 One UI。它通过 AACP 控制耳机，并可根据播放状态尝试与其他设备交接音频。
 
 > **当前状态**：当前版本为 **v1.2 / build103（`lp.pods`）预发布**，APK 与校验文件见 [GitHub Release](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2)。Git 仅收录源码及必要构建资源，不收录旧实验历史、APK、私钥或设备日志。独立控制会话（`CONTROL_ONLY`）、路由副作用隔离、双向智能路由让出闭环与多代型号能力门控已完成源码实现与主机测试；耳机实际听感、双向音频与跨设备稳定性真机验收（以 `SM-X810` 为首轮基线）仍在进行中。详见 [v1.2 说明](docs/release/v1.2.md) 与 [已知问题](docs/issues/README.md)。
+
+## 第一次使用
+
+先在系统蓝牙中配对 AirPods，确认耳机实际有声。授予 LinkPods“附近设备”权限，核对目标耳机，点“连接耳机（仅控制）”。普通连接无需预先 Root。需要自动交接时再授予通知使用权。
+
+**系统能播放、应用能控制耳机、两台设备能切换音频需要分别确认。** 如果看到“直连握手未完成”，请先查看[连接诊断](docs/adapters.md)。这条提示无法单独说明失败原因。
+
+[新设备免 Root 上手与系统共存方案](docs/design/rootless-airpods.md)区分了已发布功能、开发中的改动和后续提案。独立 BLE 电量读取和厂商接口复用仍在规划中。
 
 ## 核心特性
 
@@ -16,7 +24,7 @@
 ## 运行要求
 
 - **系统与架构**：Android 12L (API 32)+，ARM64
-- **兼容性边界**：满足系统下限或拥有 Root 权限并不代表已有对应蓝牙系统适配；目前适配器注册表仅包含一套真实系统适配，详情见 [架构及适配说明](docs/adapters.md)。
+- **兼容性边界**　注册表包含 SM-X810 的历史精确配置和实验性匹配配置。系统版本、品牌或 Root 状态都不能单独证明适配成功。详见[适配说明](docs/adapters.md)。
 
 ## 构建与检查
 

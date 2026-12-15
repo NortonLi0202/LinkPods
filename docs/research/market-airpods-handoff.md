@@ -1,5 +1,7 @@
 # AirPods 原生自动切换与跨平台方案
 
+> 本文保留调研时的判断。请用[源码规格](../../SPEC.md)核对当前行为，用[问题台账](../issues/README.md)核对真机结果。厂商功能与第三方应用的能力边界见[系统共存方案](../design/rootless-airpods.md)。
+
 核对日期为 2026-11-24。目标是同一副 AirPods 在 iPhone 和 Galaxy Tab 之间切换，iPhone 保持正常蓝牙配对且无需安装 LinkPods。应用于 B 站直播时，需要分别观察耳机从哪台设备出声、iPhone 播放器是否暂停，以及已经生效的交接能否保持。[LinkPods ADR-0001](../adr/0001-galaxy-initiated-audio-handoff.md) · [LinkPods ADR-0002](../adr/0002-bidirectional-handoff-and-yielded-link.md)
 
 ## 苹果原生体验
