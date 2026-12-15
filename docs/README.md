@@ -37,6 +37,7 @@
 
 ## 调研记录
 
+- [小米 HyperOS 与 OPPO ColorOS 原生 AirPods 实现调研及可复用方案](research/xiaomi-oppo-airpods.md)
 - [开源 AirPods 智能路由调研](research/open-source-airpods-smart-routing.md)
 - [AirPods 跨设备交接市场调研](research/market-airpods-handoff.md)
 

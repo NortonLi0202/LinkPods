@@ -39,7 +39,7 @@
 | [小米 18 官方产品页](https://www.mi.com/prod/xiaomi-18) | 连接后查看电量、切换降噪、查找耳机 | 小米 14 的实际系统版本是否具备同等功能，能否由 LinkPods 调用 |
 | [CAPod](https://github.com/d4rken-org/capod) 与 [LibrePods](https://github.com/librepods-org/librepods) | 分别参考广播状态展示、控制会话与智能路由 | 在本项目目标耳机上的准确性、功耗和共存行为 |
 
-公开演示能证明用户看到了什么，无法确认两家厂商内部使用的协议、服务或授权方式。[Apple 对自动切换的说明](https://support.apple.com/zh-cn/104988)列出了设备与账户条件。厂商具备降噪和电量入口，不能据此推导支持与 iPhone 无缝双向交接。
+公开演示能证明用户看到了什么，无法确认全部机型的实际表现。针对 OPPO ColorOS 16 原厂固件反编译与小米 HyperOS 3.1/4 实现的详细实证及可复用提案，见[小米与 OPPO 原生 AirPods 实现调研](../research/xiaomi-oppo-airpods.md)。[Apple 对自动切换的说明](https://support.apple.com/zh-cn/104988)列出了设备与账户条件。厂商具备降噪和电量入口，不能据此推导支持与 iPhone 无缝双向交接。
 
 ## 建议的实现顺序
 
