@@ -40,7 +40,7 @@ import java.util.function.*;
 class AapProbe {
  interface Logger {void write(String m);}
  enum Failure {COMPATIBILITY_REQUIRED,OTHER}
- interface Listener {void ready();void packet(byte[] b);void ended();default void failure(Failure f){}}
+ interface Listener {void ready();void packet(byte[] b);void ended();default void failure(Failure f){} default void diagnostic(String detail,boolean transientIo){}}
  final Listener listener;
  final List<byte[]> packets=new ArrayList<>();
  final List<Consumer<Boolean>> pendingWrites=new ArrayList<>();
@@ -79,7 +79,7 @@ public class ControlSessionTest {
   final List<byte[]> packets=new ArrayList<>();
   @Override public void onReady(long gen,String addr){events.add("ready:"+gen+":"+addr);}
   @Override public void onPacket(byte[] data){packets.add(data);}
-  @Override public void onEnded(long gen,String addr,boolean compat){events.add("ended:"+gen+":"+addr+":"+compat);}
+  @Override public void onEnded(long gen,String addr,boolean compat,String detail,boolean transientIo){events.add("ended:"+gen+":"+addr+":"+compat);}
  }
 
  static byte[] scalarReport(int id,int value){

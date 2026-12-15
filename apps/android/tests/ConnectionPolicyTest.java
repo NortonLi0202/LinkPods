@@ -28,6 +28,13 @@ public final class ConnectionPolicyTest {
     }
     public static void main(String[] args){
         ConnectionPolicy p=new ConnectionPolicy();
+        p.start(TARGET,false);
+        long initial=p.generation();
+        action(p.ended(initial,TARGET,false,true,"read timeout",true),ConnectionPolicy.Action.RECONNECT);
+        action(p.retry(initial,TARGET),ConnectionPolicy.Action.CONNECT_DIRECT);
+        action(p.ended(p.generation(),TARGET,false,true,"read timeout",true),ConnectionPolicy.Action.NONE);
+        expect(!p.fallbackUsed() && p.snapshot(TARGET).description.contains("read timeout"),"one retry and a specific error");
+        p=new ConnectionPolicy();
         action(p.start(TARGET,false),ConnectionPolicy.Action.CONNECT_DIRECT);
         long direct=p.generation();
         action(p.ready(direct,TARGET),ConnectionPolicy.Action.NONE);

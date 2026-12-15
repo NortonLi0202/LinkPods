@@ -16,7 +16,7 @@ final class ControlSession {
     interface Listener {
         void onReady(long connectionGeneration, String address);
         void onPacket(byte[] data);
-        void onEnded(long connectionGeneration, String address, boolean compatibilityRequired);
+        void onEnded(long connectionGeneration, String address, boolean compatibilityRequired, String detail, boolean transientIo);
         default void onStateChanged() {}
     }
 
@@ -76,6 +76,13 @@ final class ControlSession {
         final AapProbe[] created = new AapProbe[1];
         created[0] = probeFactory.create(device, logger, new AapProbe.Listener() {
             private volatile boolean compatibilityRequired;
+            private String detail = "";
+            private boolean transientIo;
+
+            @Override public void diagnostic(String message, boolean retryable) {
+                detail = message;
+                transientIo = retryable;
+            }
 
             @Override public void failure(AapProbe.Failure failure) {
                 if (failure == AapProbe.Failure.COMPATIBILITY_REQUIRED) {
@@ -111,7 +118,7 @@ final class ControlSession {
                     earbudState.disconnected();
                     ready = false;
                     probe = null;
-                    listener.onEnded(connectionGeneration, address, compatibilityRequired);
+                    listener.onEnded(connectionGeneration, address, compatibilityRequired, detail, transientIo);
                 });
             }
         });
