@@ -357,13 +357,24 @@ public class MainActivity extends Activity {
             devices.clear();
             ArrayList<String> labels = new ArrayList<>();
             int chosen = 0;
+            int uuidMatch = -1;
+            int nameMatch = -1;
+            int previousMatch = -1;
             for (BluetoothDevice device : adapter.getBondedDevices()) {
                 String name = device.getName() == null ? "未命名设备" : device.getName();
-                if ((previous == null && name.toLowerCase(Locale.ROOT).contains("airpod"))
-                        || (previous != null && device.getAddress().equalsIgnoreCase(previous))) chosen = devices.size();
+                int index = devices.size();
+                if (previous != null && device.getAddress().equalsIgnoreCase(previous)) {
+                    previousMatch = index;
+                } else if (previous == null) {
+                    if (uuidMatch < 0 && hasAirPodsUuid(device)) uuidMatch = index;
+                    if (nameMatch < 0 && name.toLowerCase(Locale.ROOT).contains("airpod")) nameMatch = index;
+                }
                 devices.add(device);
                 labels.add(name);
             }
+            if (previousMatch >= 0) chosen = previousMatch;
+            else if (uuidMatch >= 0) chosen = uuidMatch;
+            else if (nameMatch >= 0) chosen = nameMatch;
             ArrayAdapter<String> list = ui != null
                     ? ui.deviceAdapter(labels)
                     : new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
@@ -374,6 +385,22 @@ public class MainActivity extends Activity {
             log("已读取配对设备；请核对下拉列表中的 AirPods。");
             refreshStatus();
         } catch (Exception error) { failure("初始化", error); }
+    }
+
+    static boolean hasAirPodsUuid(BluetoothDevice device) {
+        if (device == null) return false;
+        try {
+            Object raw = BluetoothDevice.class.getMethod("getUuids").invoke(device);
+            if (!(raw instanceof Object[])) return false;
+            for (Object item : (Object[]) raw) {
+                if (item == null) continue;
+                String text = item.toString();
+                if (AapPackets.AAP_UUID.equalsIgnoreCase(text) || AapPackets.ALT_AAP_UUID.equalsIgnoreCase(text)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     private BluetoothDevice selected() {

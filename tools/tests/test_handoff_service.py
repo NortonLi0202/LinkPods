@@ -1016,6 +1016,7 @@ public class HandoffLifecycleTest {
    case "remote-release-while-connecting":remoteReleaseWaitsForConnected();break;
    case "remote-release-access-lost":remoteReleaseRequiresKnownIdle();break;
    case "yielded-truth-and-disconnect-failure":yieldedTruthAndDisconnectFailure();break;
+   case "unknown-local-identity-audio-source":unknownLocalIdentitySkipsPeerLearning();break;
    default:throw new AssertionError("unknown scenario");
   }
   System.out.println("PASS: service lifecycle "+args[0]);
@@ -1870,6 +1871,29 @@ public class HandoffLifecycleTest {
   expect(HandoffService.sessionStatus(TARGET).handoffNotice.isEmpty(),"take clears null-proxy release failure notice");
   nullProxySvc.onDestroy();
  }
+ static void unknownLocalIdentitySkipsPeerLearning()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  f.service.onDestroy();
+  AapProbe.failStart=false;AapProbe.created.clear();
+  MediaSessionManager manager=new MediaSessionManager();
+  HandoffService svc=service(manager);
+  svc.onCreate();
+  BluetoothAdapter adapter=((BluetoothManager)svc.getSystemService(BluetoothManager.class)).adapter;
+  adapter.lastA2dpListener.onServiceConnected(BluetoothProfile.A2DP,f);
+  svc.onStartCommand(new Intent().putExtra("address",TARGET)
+   .putExtra("local_mac","").putExtra("peer_address","")
+   .putExtra(HandoffService.EXTRA_SESSION_MODE,"AUTO_HANDOFF"),0,1);
+  AapProbe probe=AapProbe.created.get(0);
+  probe.listener.ready();
+  Handler handler=(Handler)get(svc,"handler");
+  // First active AUDIO_SOURCE when selfMac and peerMac are both unknown (N03).
+  f.audioSource(probe,2);
+  handler.advanceBy(2000);
+  expect(f.disconnects==0,"unknown local identity must not learn peer or disconnect A2DP on AUDIO_SOURCE");
+  expect(!HandoffService.sessionStatus(TARGET).audioYielded,"unknown local identity must not yield audio");
+  expect("".equals(get(svc,"peerMac")),"unknown local identity leaves peerMac unlearned");
+  svc.onDestroy();
+ }
 }''',
 }
 
@@ -1979,6 +2003,9 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_yielded_truth_and_disconnect_failure(self):
         self.run_scenario('yielded-truth-and-disconnect-failure')
+
+    def test_unknown_local_identity_skips_peer_learning(self):
+        self.run_scenario('unknown-local-identity-audio-source')
 
     def run_scenario(self, scenario):
         jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None

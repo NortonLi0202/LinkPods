@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothSocket;
 import android.os.Handler;
 import android.os.Looper;
 import java.io.InputStream;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Locale;
@@ -12,6 +13,8 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass;
 
 /** AACP session; setting writes are validated by the caller. No Root acquisition. */
 final class AapProbe {
+    private static final int TYPE_L2CAP = 3;
+    private static final int AAP_PSM = 0x1001;
     interface Logger { void write(String message); }
     enum Failure { COMPATIBILITY_REQUIRED, OTHER }
     interface Listener { void ready(); void packet(byte[] data); void ended(); default void failure(Failure failure){} default void diagnostic(String detail, boolean transientIo){} }
@@ -80,7 +83,9 @@ final class AapProbe {
                         ? "AAP_PROBE_START：只尝试控制通道与标准会话订阅，不写入音频所有权。"
                         : "AAP_SESSION_START：自动交接服务控制通道。");
                     try {
-                        boolean accessible = HiddenApiBypass.addHiddenApiExemptions("Landroid/bluetooth/BluetoothDevice;");
+                        boolean accessible = HiddenApiBypass.addHiddenApiExemptions(
+                                "Landroid/bluetooth/BluetoothDevice;",
+                                "Landroid/bluetooth/BluetoothSocket;");
                         logger.write("AAP_APP_LOCAL_API_ACCESS=" + accessible + "（仅测试应用进程）");
                     } catch (LinkageError error) {
                         logger.write("AAP_APP_LOCAL_API_FAILED：" + error.getClass().getSimpleName() + ": " + error.getMessage());
@@ -115,10 +120,7 @@ final class AapProbe {
         detail = "无法创建蓝牙通道";
         final BluetoothSocket current;
         try {
-            String methodName = secure ? "createL2capSocket" : "createInsecureL2capSocket";
-            Method factory = BluetoothDevice.class.getDeclaredMethod(methodName, int.class);
-            logger.write("AAP_FACTORY_FOUND：" + methodName);
-            current = (BluetoothSocket) factory.invoke(device, 0x1001);
+            current = createSocket(secure);
         } catch (Exception error) {
             if(classifyFailure(error)==Failure.COMPATIBILITY_REQUIRED)lastFailure=Failure.COMPATIBILITY_REQUIRED;
             recordFailure(error);
@@ -217,6 +219,65 @@ final class AapProbe {
             logger.write("AAP_SUMMARY " + mode + " packets=" + packets + " handshakeResponse=" + handshakeResponse);
         }
         return handshakeResponse;
+    }
+
+    private BluetoothSocket createSocket(boolean secure) throws Exception {
+        String methodName = secure ? "createL2capSocket" : "createInsecureL2capSocket";
+        try {
+            Method factory = BluetoothDevice.class.getDeclaredMethod(methodName, int.class);
+            logger.write("AAP_FACTORY_FOUND：" + methodName);
+            return (BluetoothSocket) factory.invoke(device, AAP_PSM);
+        } catch (NoSuchMethodException missing) {
+            BluetoothSocket fallback = createSocketViaConstructor(secure);
+            if (fallback != null) {
+                logger.write("AAP_FACTORY_FALLBACK " + (secure ? "secure" : "insecure") + "：BluetoothSocket 隐藏构造器");
+                return fallback;
+            }
+            throw missing;
+        }
+    }
+
+    private BluetoothSocket createSocketViaConstructor(boolean secure) throws Exception {
+        Class<?> parcelUuidClass;
+        Object uuid;
+        try {
+            parcelUuidClass = Class.forName("android.os.ParcelUuid");
+            uuid = parcelUuidClass.getMethod("fromString", String.class).invoke(null, AapPackets.AAP_UUID);
+        } catch (Throwable ignored) {
+            return null;
+        }
+        Class<?> adapterClass = null;
+        Object adapter = null;
+        try {
+            adapterClass = Class.forName("android.bluetooth.BluetoothAdapter");
+            adapter = adapterClass.getMethod("getDefaultAdapter").invoke(null);
+        } catch (Throwable ignored) {}
+        Class<?>[][] signatures = {
+            adapterClass != null && adapter != null
+                ? new Class<?>[]{adapterClass, BluetoothDevice.class, int.class, boolean.class, boolean.class, int.class, parcelUuidClass}
+                : null,
+            new Class<?>[]{BluetoothDevice.class, int.class, boolean.class, boolean.class, int.class, parcelUuidClass},
+            new Class<?>[]{BluetoothDevice.class, int.class, int.class, boolean.class, boolean.class, int.class, parcelUuidClass},
+            new Class<?>[]{int.class, boolean.class, boolean.class, BluetoothDevice.class, int.class, parcelUuidClass},
+            new Class<?>[]{int.class, int.class, boolean.class, boolean.class, BluetoothDevice.class, int.class, parcelUuidClass},
+        };
+        Object[][] arguments = {
+            adapter != null ? new Object[]{adapter, device, TYPE_L2CAP, secure, secure, AAP_PSM, uuid} : null,
+            new Object[]{device, TYPE_L2CAP, secure, secure, AAP_PSM, uuid},
+            new Object[]{device, TYPE_L2CAP, -1, secure, secure, AAP_PSM, uuid},
+            new Object[]{TYPE_L2CAP, secure, secure, device, AAP_PSM, uuid},
+            new Object[]{TYPE_L2CAP, -1, secure, secure, device, AAP_PSM, uuid},
+        };
+        for (int i = 0; i < signatures.length; i++) {
+            if (signatures[i] == null) continue;
+            try {
+                Constructor<BluetoothSocket> ctor = BluetoothSocket.class.getDeclaredConstructor(signatures[i]);
+                ctor.setAccessible(true);
+                return ctor.newInstance(arguments[i]);
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        return null;
     }
 
     private void recordFailure(Exception error) {

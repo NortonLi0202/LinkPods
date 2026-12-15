@@ -92,26 +92,24 @@ AirPods 的协议解析与控制逻辑**不在 Linux 内核中**，而位于 And
 
 ### 4.1 第一类：可直接落地的免 Root 代码改进（高确定性）
 
-1. **`AapProbe` 增加 `BluetoothSocket` 多签名隐藏构造器兜底与建链策略优化**
-   - **现状缺口**：[AapProbe.java](../../apps/android/src/local/airpods/handoffprobe/AapProbe.java#L118-L121) 当前仅反射调用 `BluetoothDevice.createL2capSocket(int)` 与 `createInsecureL2capSocket(int)`。
-   - **可复用方案**：当 `createL2capSocket` 在 Android 15/16（Baklava）或特定 OEM 固件上缺失或签名变化时，按 `ClassicTransport.kt` / `BtHold.java` / `L2CAPController.kt` 验证过的顺序回退到 `BluetoothSocket` 隐藏构造器（`type = 3` 即 `TYPE_L2CAP`、`psm = 0x1001`、`uuid = 74ec2172-0bad-4d01-8f77-997b2be0722a`），覆盖 Android 12–16 常见 5 种参数顺序；同时在真机对照中评估 OPPO `AirPodsManager` 直接优先 `secure=true` (`createL2capSocket(4097)`) 的建链顺序 `[待真机验证]`。
+1. **`AapProbe` 增加 `BluetoothSocket` 多签名隐藏构造器兜底与建链策略优化**（`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+   - **已实现**：[AapProbe.java](../../apps/android/src/local/airpods/handoffprobe/AapProbe.java) 在 `createL2capSocket` / `createInsecureL2capSocket` 抛出 `NoSuchMethodException` 时，按 Android 12–16 常见 5 种签名回退调用 `BluetoothSocket` 隐藏构造器（`TYPE_L2CAP = 3`、`PSM = 0x1001`、AAP UUID），并保留原有 `COMPATIBILITY_REQUIRED` 分类与 Root 边界；主机测试见 `tools/tests/test_aap_probe.py`。OPPO 优先 `secure=true` 的顺序调整仍待真机对照验证。
 
-2. **使用 SDP UUID 精准识别已配对 AirPods（替代按蓝牙名称猜测）**
-   - **可复用方案**：借鉴 OPPO `AirPodsManager.isAirPodsDevice()`，在设备选择列表检查已配对设备的 `BluetoothDevice.getUuids()` 是否包含 `74ec2172-0bad-4d01-8f77-997b2be0722a`（或 `4715650b-5e9d-4ac2-b898-a4fc0aa5df78`），用于辅助高亮/置顶目标 AirPods，即使用户改过蓝牙名称也不会漏选。注意：SDP UUID 仅用于候选筛选，型号能力门控仍严格以 AACP `INFORMATION` 专用字段为准（见 [docs/airpods-models.md](../airpods-models.md)）。
+2. **使用 SDP UUID 精准识别已配对 AirPods（替代按蓝牙名称猜测）**（`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+   - **已实现**：[MainActivity.java](../../apps/android/src/local/airpods/handoffprobe/MainActivity.java) 新增 `hasAirPodsUuid`，首次选配已配对设备时优先匹配 Apple AAP UUID（`74ec2172-0bad-4d01-8f77-997b2be0722a` / `4715650b-5e9d-4ac2-b898-a4fc0aa5df78`，共享定义于 [AapPackets.java](../../apps/android/src/local/airpods/handoffprobe/AapPackets.java)），未命中再回退名称匹配；主机测试见 `tools/tests/test_main_activity.py`。型号能力门控仍严格以 AACP `INFORMATION` 字段为准（见 [docs/airpods-models.md](../airpods-models.md)）。
 
-3. **`EarbudCommands` 补齐 `0x34` 允许“关闭降噪（Off）”模式协议帧**
-   - **现状缺口**：[EarbudCommands.java](../../apps/android/src/local/airpods/handoffprobe/EarbudCommands.java#L11-L34) 目前切换降噪仅发送 `0x0D`（`LISTENING_MODE`），未包含 `settingId = 0x34`。
-   - **可复用方案**：OPPO 原厂反汇编与 `airpods-off-fix` / `HyperPods` 实证，AirPods Pro 2 新固件及 AirPods Pro 3 若未启用 `0x34 = 0x01`（`04 00 04 00 09 00 34 01 00 00 00`），直接下发 `0x0D 0x01` 切 Off 可能被耳机忽略（在 ColorOS 16 上系统还会主动发 `0x34 0x02` 禁用 Off）。后续可在请求切换 `MODE_OFF` 前按需发送 `0x34 = 0x01` 并等待耳机回报确认 `[待真机验证]`。
+3. **`EarbudCommands` 补齐 `0x34` 允许“关闭降噪（Off）”模式协议帧**（`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+   - **已实现**：[EarbudCommands.java](../../apps/android/src/local/airpods/handoffprobe/EarbudCommands.java)、[AirPodsModels.java](../../apps/android/src/local/airpods/handoffprobe/AirPodsModels.java) 与 [ControlSession.java](../../apps/android/src/local/airpods/handoffprobe/ControlSession.java) 已支持 `OFF_LISTENING_MODE = 0x34`；请求切 `MODE_OFF` 且当前会话尚未观察到 `0x34=1` 时自动前置发送 `04 00 04 00 09 00 34 01 00 00 00`；主机测试见 `apps/android/tests/EarbudCommandsTest.java`。
 
-4. **入耳检测暂停/续播防误触与对话感知音量平滑思路（应用层实现）**
+4. **入耳检测暂停/续播防误触与对话感知音量平滑思路（应用层实现）**（`[尚未实现]`）
    - **可复用方案**：借鉴 OPPO `AirPodsMediaController` 的状态保护逻辑——若 LinkPods 未来作为可选开关提供入耳检测自动暂停/恢复，应记录 `mIPausedTheMedia`（只恢复由自身暂停的播放）并设置 `AUTO_PLAY_THRESHOLD`（摘下超时不再自动续播）；对话感知触发时可走应用层 `AudioManager` 渐降与恢复音量。须严格遵守 [SPEC.md](../../SPEC.md) 的模式隔离原则：`CONTROL_ONLY` 默认不得主动暂停媒体，该类能力仅作为显式可选开关提供。
 
-5. **型号码参考补全、自动建链轻微延迟与 OEM 通道冲突诊断**
+5. **型号码参考补全、自动建链轻微延迟与 OEM 通道冲突诊断**（`[尚未实现]`）
    - **型号码参考**：OPPO 原厂 `MODEL_MAP` 明确列出了 AirPods Max Lightning（`A2096`）与 USB-C（`A3184`），可供后续扩展 [AirPodsModels.java](../../apps/android/src/local/airpods/handoffprobe/AirPodsModels.java) 时核对（纳入前须完成真机 `INFORMATION` 布局与实际能力验证）。
    - **自动启动建链退避**：借鉴 `BtHold.java` 实测经验，避免在系统刚连上蓝牙的 0 ms 瞬间抢连 `0x1001` 以防吞掉 AirPods 连接提示音或撞上 OEM 原生初始化；保持 LinkPods 现有的单连接 + 有限次（1 次 5 s）重试策略，绝不改成高频抢链循环。
    - **诊断提示增强**：当系统能正常听歌（甚至系统设置能切换降噪），但 LinkPods 握手失败或立刻 EOF 时，在连接诊断中明确将“系统自带蓝牙服务（如 OPPO `AirPodsManager` / 小米 `com.xiaomi.bluetooth`）可能已占用 `0x1001` 通道”列为候选原因。
 
-### 4.2 第二类：免 Root 降级层可借鉴方案（对应 [rootless-airpods.md](../design/rootless-airpods.md) N05）
+### 4.2 第二类：免 Root 降级层可借鉴方案（对应 [rootless-airpods.md](../design/rootless-airpods.md) N05，`[尚未实现]`）
 
 - **前台 / 按需 BLE `0x004C`（`0x07 0x19`）广播电量读取**：
   - 无法复用小米的蓝牙栈直推 `onAppleScanResult`，需基于标准 `BluetoothLeScanner` 按需申请扫描权限。
