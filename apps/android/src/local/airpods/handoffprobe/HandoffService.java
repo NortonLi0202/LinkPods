@@ -52,6 +52,7 @@ public final class HandoffService extends Service {
     public static final String EXTRA_AUTO_STARTED = "auto_started";
     public static final String ACTION_SET_LISTENING_MODE = "local.airpods.handoffprobe.action.SET_LISTENING_MODE";
     public static final String ACTION_MANUAL_HANDOFF = "local.airpods.handoffprobe.action.MANUAL_HANDOFF";
+    static final String ACTION_KEEP_LOCAL = "local.airpods.handoffprobe.action.KEEP_LOCAL";
     private static final int NOTIFICATION_ID = 42;
     private static final int AUTO_START_BLOCKED_NOTIFICATION_ID = 43;
     private volatile SessionMode mode = SessionMode.CONTROL_ONLY;
@@ -103,6 +104,7 @@ public final class HandoffService extends Service {
             log("CONNECTION " + connection.snapshot(address).description);
             log("BACKEND " + BackendPolicy.select(!nativeBackendReady, nativeBackendReady, nativeBackendReady, nativeBackendReady)
                 + " handoff=not-verified");
+            activateKeepLocal();
             finishPendingTake("pending-player-play");
             announcePeers();
             updateForegroundNotification();
@@ -113,14 +115,14 @@ public final class HandoffService extends Service {
             syncPendingListeningMode();
             updateForegroundNotification();
         }
-        @Override public void onEnded(long connectionGeneration, String address, boolean compatibilityRequired) {
+        @Override public void onEnded(long connectionGeneration, String address, boolean compatibilityRequired, String detail, boolean transientIo) {
             if (stopped || current != HandoffService.this || deviceConfig == null || !address.equals(deviceConfig.target)) return;
             pendingListeningModeLabel = "";
             owns = null;
             clearAudioSource();
             log("SESSION_ENDED");
             log("BACKEND " + BackendPolicy.select(false, false, false, false));
-            applyConnection(connection.ended(connectionGeneration, address, compatibilityRequired, !autoStartedSession));
+            applyConnection(connection.ended(connectionGeneration, address, compatibilityRequired, !autoStartedSession, detail, transientIo));
             updateForegroundNotification();
         }
         @Override public void onStateChanged() {
@@ -252,7 +254,7 @@ public final class HandoffService extends Service {
             } else if (audioYieldPending) {
                 handoff = "正在让出音频（等待系统断开）";
             } else {
-                handoff = "运行中（随播放交接）";
+                handoff = service.keepLocal ? "运行中（保持在本机）" : "运行中（随播放交接）";
             }
         } else {
             handoff = "关闭（纯控制模式）";
@@ -323,6 +325,45 @@ public final class HandoffService extends Service {
     private static void ensureChannel(NotificationManager nm) {
         if (nm != null) {
             nm.createNotificationChannel(new NotificationChannel("handoff", "LinkPods 控制服务", NotificationManager.IMPORTANCE_LOW));
+        }
+    }
+
+    private boolean keepLocal;
+    private boolean localRetryUsed;
+    private volatile long keepLocalGeneration;
+
+    static boolean keepLocalEnabled(android.content.Context context, String address) {
+        return !address.isEmpty() && context.getSharedPreferences("devices", MODE_PRIVATE)
+                .getBoolean("keepLocal." + address, false);
+    }
+
+    static void setKeepLocal(android.content.Context context, String address, boolean enabled) {
+        if (address.isEmpty()) return;
+        context.getSharedPreferences("devices", MODE_PRIVATE).edit()
+                .putBoolean("keepLocal." + address, enabled).apply();
+        HandoffService service = current;
+        if (service == null || service.stopped || service.deviceConfig == null
+                || !address.equalsIgnoreCase(service.deviceConfig.target)) return;
+        if (service.keepLocal == enabled) return;
+        ++service.keepLocalGeneration;
+        service.lastMediaState = null;
+        service.keepLocal = enabled;
+        service.localRetryUsed = false;
+        if (enabled) service.activateKeepLocal();
+        service.updateForegroundNotification();
+    }
+
+    private void activateKeepLocal() {
+        if (!keepLocal || !mode.allowsRouting()) return;
+        cancelPendingRemoteRelease();
+        cancelTakeoverGrace();
+        cancelYieldCooldown();
+        cancelPendingHandoffCheck();
+        audioLink.reset();
+        localRetryUsed = false;
+        if (controlSession.isReady() && !inCallAudioMode()) {
+            setHandoffNotice("");
+            take("keep-local-enable");
         }
     }
 
@@ -484,6 +525,34 @@ public final class HandoffService extends Service {
         return PendingIntent.getBroadcast(this, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    static void setKeepLocalFromNotification(String address, boolean enabled) {
+        HandoffService service = current;
+        if (service == null || service.stopped || service.deviceConfig == null
+                || !service.deviceConfig.target.equals(address) || !service.mode.allowsRouting()
+                || !service.controlSession.isReady()) return;
+        setKeepLocal(service, address, enabled);
+    }
+
+    private void addHandoffControls(Notification.Builder builder, String title, String expanded, String target) {
+        String pkg = getPackageName();
+        int layout = getResources().getIdentifier("notification_handoff", "layout", pkg);
+        if (layout == 0) return;
+        android.widget.RemoteViews view = new android.widget.RemoteViews(pkg, layout);
+        view.setTextViewText(android.R.id.title, title);
+        view.setTextViewText(android.R.id.text1, expanded);
+        view.setOnClickPendingIntent(android.R.id.button1,
+                receiverPendingIntent(ACTION_MANUAL_HANDOFF, -1, target.hashCode()));
+        // Only the explicit switch broadcast needs SystemUI to supply EXTRA_CHECKED.
+        Intent toggle = new Intent(this, NotificationActionReceiver.class)
+                .setAction(ACTION_KEEP_LOCAL).putExtra("address", target);
+        PendingIntent change = PendingIntent.getBroadcast(this, target.hashCode(), toggle,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+        view.setCompoundButtonChecked(android.R.id.button2, keepLocal);
+        view.setOnCheckedChangeResponse(android.R.id.button2,
+                android.widget.RemoteViews.RemoteResponse.fromPendingIntent(change));
+        builder.setStyle(new Notification.DecoratedCustomViewStyle()).setCustomBigContentView(view);
+    }
+
     private void updateForegroundNotification() {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm == null) return;
@@ -511,6 +580,8 @@ public final class HandoffService extends Service {
         for (StatusSummary.NotificationAction action : actions) {
             sig.append('|').append(action.kind).append(':').append(action.label).append(':').append(action.listeningMode);
         }
+        boolean showRouting = status.channelReady && status.mode.allowsRouting();
+        sig.append('|').append(targetAddress).append('|').append(showRouting).append('|').append(keepLocal);
         String signature = sig.toString();
         if (signature.equals(lastNotificationSignature)) {
             return;
@@ -524,12 +595,14 @@ public final class HandoffService extends Service {
                 expanded,
                 activityPendingIntent(this, StatusSummary.PrimaryAction.NONE, 100),
                 true);
+        if (showRouting) addHandoffControls(builder, title, expanded, targetAddress);
         for (int i = 0; i < actions.size(); i++) {
             StatusSummary.NotificationAction action = actions.get(i);
             PendingIntent pi;
             if (action.kind == StatusSummary.NotificationAction.Kind.LISTENING_MODE) {
                 pi = receiverPendingIntent(ACTION_SET_LISTENING_MODE, action.listeningMode, 200 + action.listeningMode);
             } else if (action.primaryAction == StatusSummary.PrimaryAction.MANUAL_HANDOFF) {
+                if (showRouting) continue;
                 pi = receiverPendingIntent(ACTION_MANUAL_HANDOFF, -1, 300 + i);
             } else {
                 pi = activityPendingIntent(this, action.primaryAction, 300 + i);
@@ -566,6 +639,7 @@ public final class HandoffService extends Service {
         }
         if (deviceConfig == null) controlSession.begin(requested.target);
         deviceConfig = merged;
+        keepLocal = keepLocalEnabled(this, deviceConfig.target);
         autoStartedSession = intent.getBooleanExtra(EXTRA_AUTO_STARTED, false);
         selfMac = deviceConfig.local;
         if (audioMonitor != null) audioMonitor.setTargetAddress(deviceConfig.target);
@@ -624,6 +698,7 @@ public final class HandoffService extends Service {
             controlSession.reset();
             applyConnection(next);
         }
+        if (previousMode != requestedMode && controlSession.isReady()) activateKeepLocal();
         if (mode.allowsRouting() && intent.getBooleanExtra("yield_audio",false)) release("transport-baseline",true);
         return START_NOT_STICKY;
     }
@@ -919,6 +994,12 @@ public final class HandoffService extends Service {
             }
             lastActiveSourceMac = sourceMac;
             boolean discoveredPeer = peers.add(sourceMac);
+            if (keepLocal && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()) {
+                // A peer that unlocks a pending play starts the claim, not its retry.
+                if (discoveredPeer && policy.isPending()) finishPendingTake("audio-source-peer");
+                else retryKeepLocal();
+                return;
+            }
             if (mode.allowsRouting() && (wasLocal || takeoverRetryUsed) && !audioLink.isYielded() && !inCallAudioMode()) {
                 if (!deferTakeoverLoss("audio-source-remote-takeover")) {
                     release("audio-source-remote-takeover", false);
@@ -985,6 +1066,11 @@ public final class HandoffService extends Service {
     }
 
     private void send(byte[] data, String label, boolean cancelOnYield) {
+        send(data, label, cancelOnYield, false);
+    }
+
+    private void send(byte[] data, String label, boolean cancelOnYield, boolean pinOnly) {
+        final long pinGeneration = keepLocalGeneration;
         if (!mode.allowsRouting()) {
             log("SEND skipped mode=" + mode + " label=" + label);
             return;
@@ -994,6 +1080,7 @@ public final class HandoffService extends Service {
         boolean accepted=controlSession.sendPacket(
             data,
             () -> !stopped && current==this && mode.allowsRouting() && routingGeneration==routingModeGeneration
+                && (!pinOnly || pinGeneration == keepLocalGeneration)
                 && (!cancelOnYield || localYieldGeneration == yieldGeneration),
             sent -> log("SEND " + label + " ok=" + sent));
         if(!accepted) log("SEND " + label + " ok=false");
@@ -1009,9 +1096,12 @@ public final class HandoffService extends Service {
             return;
         }
         log("TAKE reason=" + reason + " owns=" + owns + " source=" + sourceMac + " type=" + sourceType);
-        boolean manual = "manual".equals(reason);
+        boolean enablingPin = "keep-local-enable".equals(reason);
+        boolean pinOnly = enablingPin || "keep-local".equals(reason);
+        boolean manual = enablingPin || "manual".equals(reason);
         boolean wasYielded = audioLink.isYielded();
         if (manual) policy.clearPendingTake();
+        if (!reclaim && !inCallAudioMode()) localRetryUsed = false;
         if (manual || wasYielded) cancelTakeoverGrace();
         cancelPendingRemoteRelease();
         cancelYieldCooldown();
@@ -1024,26 +1114,26 @@ public final class HandoffService extends Service {
         AudioLinkPolicy.Action linkAction = audioLink.want(true, a2dpState < 0 ? 0 : a2dpState);
         if (wasYielded) updateForegroundNotification();
         if (claim) {
-            if (!manual && !reclaim && takeoverGracePending == null) {
+            if (!keepLocal && !manual && !reclaim && takeoverGracePending == null) {
                 takeoverGracePending = this::finishTakeoverGrace;
                 handler.postDelayed(takeoverGracePending, TAKEOVER_GRACE_MS);
             }
-            send(RoutingPackets.ownership(true), "ownership-true", true);
+            send(RoutingPackets.ownership(true), "ownership-true", true, pinOnly);
             lastMediaState = null;
         } else if (canClaim) {
             log("KEEP existing-local-ownership");
         }
-        mediaInformation(true);
+        mediaInformation(pinOnly ? hasActiveHostStream() : true, pinOnly);
         if (claim) for (String peer : peers) {
-            send(RoutingPackets.showNearbyUi(peer, manual ? "ManualRoute" : "hijackv2"), "show-nearby-ui", true);
-            if (manual) send(RoutingPackets.hijack(peer,"ManualRoute"), "manual-route-request", true);
-            else send(RoutingPackets.hijack(peer), "hijack-request", true);
+            send(RoutingPackets.showNearbyUi(peer, manual ? "ManualRoute" : "hijackv2"), "show-nearby-ui", true, pinOnly);
+            if (manual) send(RoutingPackets.hijack(peer,"ManualRoute"), "manual-route-request", true, pinOnly);
+            else send(RoutingPackets.hijack(peer), "hijack-request", true, pinOnly);
         }
         BluetoothProfile headset = headsetProxy();
         applyAudioLink(linkAction);
         if (reason.equals("call") && headset != null && safeConnectionState(headset) == BluetoothProfile.STATE_DISCONNECTED)
             profileAction(headset, "connect");
-        if (!"call".equals(reason) && !"manual".equals(reason)) {
+        if (!"call".equals(reason) && !manual && !pinOnly) {
             scheduleHandoffCheck();
         }
     }
@@ -1084,13 +1174,26 @@ public final class HandoffService extends Service {
     }
 
     private void mediaInformation(boolean active) {
+        mediaInformation(active, false);
+    }
+
+    private void mediaInformation(boolean active, boolean pinOnly) {
         if (!mode.allowsRouting()) return;
         active = active && !audioLink.isYielded();
         if (Boolean.valueOf(active).equals(lastMediaState)) return;
         if (BluetoothAdapter.checkBluetoothAddress(selfMac) && !peers.isEmpty()) {
             lastMediaState = active;
-            for (String peer : peers) send(RoutingPackets.mediaInformation(selfMac, peer, active), "media-state-" + active, active);
+            for (String peer : peers) send(RoutingPackets.mediaInformation(selfMac, peer, active), "media-state-" + active, active, pinOnly);
         }
+    }
+
+    private void retryKeepLocal() {
+        if (localRetryUsed || !controlSession.isReady() || !hasSyncedPlayback()) return;
+        // A playing session can be routed to the speaker. Only spend the retry on the target.
+        if (audioMonitor == null || !SamsungAudioPolicy.isTargetOutputConfirmed(
+                audioMonitor.snapshot(deviceConfig.target))) return;
+        localRetryUsed = true;
+        take("keep-local", true);
     }
 
     private void release(String reason, boolean acknowledge) {
@@ -1099,6 +1202,12 @@ public final class HandoffService extends Service {
             return;
         }
         if (audioLink.isYielded() || inCallAudioMode()) return;
+        if (keepLocal) {
+            // Ignore peer chatter. Only a confirmed loss during local playback warrants one retry.
+            log("KEEP_LOCAL blocked release reason=" + reason);
+            if ("ownership-loss".equals(reason)) retryKeepLocal();
+            return;
+        }
         ++yieldGeneration;
         cancelTakeoverGrace();
         cancelPendingHandoffCheck();

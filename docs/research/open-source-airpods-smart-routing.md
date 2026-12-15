@@ -1,5 +1,7 @@
 # 开源 AirPods AACP / Smart Routing 实现调研报告
 
+> 本文保留调研时的判断。请用[源码规格](../../SPEC.md)核对当前行为，用[问题台账](../issues/README.md)核对真机结果。厂商功能与第三方应用的能力边界见[系统共存方案](../design/rootless-airpods.md)。
+
 > 本文档基于开源项目源码、协议逆向记录及公开 iOS `audioaccessoryd` 反编译参考的一手证据编写，用于分析 LinkPods 在配对 iPhone 播放直播（如 `tv.danmaku.bilianime` live）时，平板端自动触发 `TAKE`（发送 `Hijackv2`）后约 1.5–2 秒被 iPhone 以 `Hijackv2`（`localscore=301`）反抢所有权的根因与工程对策。
 
 ## 1. 一手源码与参考仓库清单

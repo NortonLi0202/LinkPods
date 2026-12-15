@@ -109,6 +109,19 @@ public class AapSchedulerTest {
   failedProbe.start();
   expect(ended.await(3,TimeUnit.SECONDS),"probe completed both socket attempts");
   expect(outcome[0]==AapProbe.Failure.COMPATIBILITY_REQUIRED,"ordinary secure failure preserves insecure compatibility failure");
+  CountDownLatch noReply=new CountDownLatch(1);
+  boolean[] retryable={false};
+  BluetoothDevice silent=new BluetoothDevice(){
+   public BluetoothSocket createInsecureL2capSocket(int psm){return new BluetoothSocket();}
+   public BluetoothSocket createL2capSocket(int psm){return new BluetoothSocket();}
+  };
+  new AapProbe(silent,message -> {},new AapProbe.Listener(){
+   public void ready(){throw new AssertionError("EOF is not a handshake");}
+   public void packet(byte[] data){}
+   public void diagnostic(String detail,boolean io){retryable[0]=io && detail.contains("未收到握手回应");}
+   public void ended(){noReply.countDown();}
+  }).start();
+  expect(noReply.await(3,TimeUnit.SECONDS) && retryable[0],"EOF exposes retryable handshake failure");
   Handler handler=new Handler(android.os.Looper.getMainLooper());
   Object firstToken=new Object(),secondToken=new Object();
   Runnable firstTask=() -> {},secondTask=() -> {},unrelated=() -> {};

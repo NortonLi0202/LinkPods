@@ -4,6 +4,17 @@
 
 专题方案与计划保留生成时的上下文与结论，不等于代码已实现或已通过真机验收；引用前请对照当前源码及上述两份根文档。
 
+## 按问题选入口
+
+| 想了解什么 | 先读 | 如何核实 |
+| --- | --- | --- |
+| 安装包有哪些功能 | [v1.2 说明](release/v1.2.md) | 安装包和[当前源码版本](../project.json)分开核对 |
+| 新设备能否免 Root 使用，如何借鉴 OPPO 和小米 | [上手与系统共存方案](design/rootless-airpods.md) | 区分现状、推断与提案，再看[验收场景](issues/README.md) |
+| 当前源码如何处理握手、播放和让出 | [行为规格](../SPEC.md)、[术语](../GLOSSARY.md) | 按[架构中的源码入口](../ARCHITECTURE.md)核对工作区代码及测试 |
+| 要修改交接规则 | [ADR-0001](adr/0001-galaxy-initiated-audio-handoff.md)、[ADR-0002](adr/0002-bidirectional-handoff-and-yielded-link.md) | 说明影响的模式、默认行为和例外，再更新测试与规格 |
+
+接手任务时先读 [AGENTS.md](../AGENTS.md)，核对分支和未提交改动。版本号相同的工作区与已发布 APK 可能有差异。涉及真机结论时注明设备、固件与实测范围。
+
 ## 核心说明与适配
 
 - [连接能力与系统适配](adapters.md) — 直连决策、桥接精确匹配、实验性 prologue 扫描与临时 Root payload 目录
@@ -12,6 +23,7 @@
 
 ## 版本发布与问题台账
 
+- [v1.3 开发版说明](release/v1.3.md) — build104，尚未发布
 - [v1.2 版本说明](release/v1.2.md) — 当前预发布版本（v1.2 / build103）说明与已知限制
 - [v1.1 版本说明](release/v1.1.md) — 历史版本说明
 - [v1.0 版本说明](release/v1.0.md) — 历史版本说明

@@ -17,7 +17,7 @@ public class Manifest { public static class permission {
     'android/content/pm/PackageManager.java': 'package android.content.pm; public class PackageManager {public static final int PERMISSION_GRANTED=0,PERMISSION_DENIED=-1;}',
     'android/content/pm/ApplicationInfo.java': 'package android.content.pm; public class ApplicationInfo {public int targetSdkVersion=36;}',
     'android/content/res/Configuration.java': 'package android.content.res; public class Configuration {public static final int UI_MODE_NIGHT_MASK=48,UI_MODE_NIGHT_YES=32;public int uiMode=0;}',
-    'android/content/res/Resources.java': 'package android.content.res; public class Resources {private final Configuration c=new Configuration();public Configuration getConfiguration(){return c;}}',
+    'android/content/res/Resources.java': 'package android.content.res; public class Resources {public int getIdentifier(String n,String t,String p){return 1;}private final Configuration c=new Configuration();public Configuration getConfiguration(){return c;}}',
     'android/os/Bundle.java': '''package android.os;
 import java.util.*;
 public class Bundle {
@@ -182,14 +182,32 @@ public class Service extends android.content.Context {
     'android/graphics/drawable/Icon.java': 'package android.graphics.drawable; public class Icon {}',
     'android/app/PendingIntent.java': '''package android.app;
 public class PendingIntent {
- public static final int FLAG_UPDATE_CURRENT=134217728,FLAG_IMMUTABLE=67108864;
+ public static final int FLAG_UPDATE_CURRENT=134217728,FLAG_IMMUTABLE=67108864,FLAG_MUTABLE=33554432;
  public static PendingIntent getActivity(android.content.Context c,int r,android.content.Intent i,int f){return new PendingIntent();}
  public static PendingIntent getService(android.content.Context c,int r,android.content.Intent i,int f){return new PendingIntent();}
  public static PendingIntent getBroadcast(android.content.Context c,int r,android.content.Intent i,int f){return new PendingIntent();}
 }''',
+    'android/widget/RemoteViews.java': '''package android.widget;
+import android.app.PendingIntent;
+public class RemoteViews {
+ public static final String EXTRA_CHECKED="android.widget.extra.CHECKED";
+ public boolean checked;
+ public PendingIntent manual,toggle;
+ public RemoteViews(String pkg,int id){}
+ public void setTextViewText(int id,CharSequence value){}
+ public void setOnClickPendingIntent(int id,PendingIntent pi){manual=pi;}
+ public void setCompoundButtonChecked(int id,boolean value){checked=value;}
+ public void setOnCheckedChangeResponse(int id,RemoteResponse r){toggle=r.pi;}
+ public static class RemoteResponse {
+  PendingIntent pi;
+  public static RemoteResponse fromPendingIntent(PendingIntent pi){RemoteResponse r=new RemoteResponse();r.pi=pi;return r;}
+ }
+}''',
     'android/app/Notification.java': '''package android.app;
 public class Notification {
  public static class Style {}
+ public static class DecoratedCustomViewStyle extends Style {}
+ public android.widget.RemoteViews big;
  public static class BigTextStyle extends Style {public BigTextStyle bigText(CharSequence cs){return this;}}
  public static class Action {
   public static class Builder {
@@ -204,6 +222,7 @@ public class Notification {
   public Builder setAutoCancel(boolean b){return this;}
   public Builder setContentIntent(PendingIntent p){return this;}
   public Builder setStyle(Style s){return this;}
+  public Builder setCustomBigContentView(android.widget.RemoteViews view){return this;}
   public Builder addAction(Action a){return this;}
   public Notification build(){return new Notification();}}}''',
     'android/app/NotificationChannel.java': 'package android.app; public class NotificationChannel {public NotificationChannel(String a,String b,int c){}}',
@@ -217,7 +236,7 @@ public class NotificationManager {
  public boolean isNotificationListenerAccessGranted(android.content.ComponentName c){return true;}
 }''',
     'android/R.java': '''package android;
-public class R {
+public class R {public static class id {public static final int title=1,text1=2,button1=3,button2=4;}
  public static class drawable {public static final int stat_sys_data_bluetooth=1;}
  public static class style {public static final int Theme_Material_NoActionBar=2,Theme_Material_Light_NoActionBar=3;}
  public static class layout {public static final int simple_spinner_item=4,simple_spinner_dropdown_item=5;}
@@ -358,7 +377,7 @@ class RootEnvironment {
     PACKAGE + 'AapProbe.java': '''package local.airpods.handoffprobe;
 class AapProbe {
  interface Logger {void write(String m);}enum Failure {COMPATIBILITY_REQUIRED,OTHER}
- interface Listener {void ready();void packet(byte[] b);void ended();default void failure(Failure f){}}
+ interface Listener {void ready();void packet(byte[] b);void ended();default void failure(Failure f){} default void diagnostic(String detail,boolean transientIo){}}
  AapProbe(android.bluetooth.BluetoothDevice d,Logger l,Listener x){}
  void sendPacketAsync(byte[] b,java.util.function.Consumer<Boolean> done){done.accept(true);}
  void sendPacketAsync(byte[] b,java.util.function.BooleanSupplier g,java.util.function.Consumer<Boolean> done){done.accept(true);}

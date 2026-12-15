@@ -2,9 +2,15 @@
 
 [简体中文](README.md) | English
 
-**LinkPods** is a native AirPods companion application for Android, built with a focus on Samsung Galaxy devices and One UI integration. Instead of spoofing AirPods as Galaxy Buds or requiring Root by default, it separates standalone AACP earbud control, exact-matched compatibility bridging, and cross-device audio handoff into modular layers for reliable daily use.
+**LinkPods** is an Android companion for AirPods, with a focus on Samsung Galaxy devices and One UI. It uses AACP for earbud controls and can request audio handoff between devices.
 
-> **Current Status**: The current version is the **v1.2 / build103 (`lp.pods`) prerelease**, with APKs and checksums available from [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart-routing yield handling, and multi-generation model capability gating are implemented in source and covered by host tests; physical-device validation of actual earbud audio, bidirectional handoff, and cross-device stability (starting with the `SM-X810` baseline) is still pending. See [v1.2 Release Notes](docs/release/v1.2.md) and [Known Issues](docs/issues/README.md) for details.
+> **Current Status**: The source tree targets **v1.3 / build104 (`lp.pods`)**, currently in development. The v1.2 prerelease APK and checksum are available from [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart-routing yield handling, and multi-generation model capability gating are implemented in source and covered by host tests; physical-device validation of actual earbud audio, bidirectional handoff, and cross-device stability (starting with the `SM-X810` baseline) is still pending. See [v1.2 Release Notes](docs/release/v1.2.md) and [Known Issues](docs/issues/README.md) for details.
+
+## First use
+
+Pair AirPods in Android Bluetooth settings and check that audio plays through the earbuds. Grant Nearby devices access, verify the selected earbuds, then try control-only mode. No prior Root setup is required. Enable notification access for playback monitoring if you want automatic handoff.
+
+Bluetooth audio, AACP control and cross-device handoff require separate checks. A failed handshake alone does not establish a need for Root. The [design proposal in Chinese](docs/design/rootless-airpods.md) distinguishes the prerelease from work in progress and proposed BLE support.
 
 ## Features
 
@@ -16,7 +22,7 @@
 ## Requirements
 
 - **Platform**: Android 12L (API 32)+, ARM64
-- **Compatibility Boundary**: Meeting the minimum SDK version or having Root access does not imply a matching Bluetooth adapter is available; the adapter registry currently contains one real system adapter. See [Architecture & Adapters](docs/adapters.md).
+- **Compatibility** — The registry contains a historical exact match and an experimental profile for SM-X810. Neither establishes support for all firmware versions. See [Adapters](docs/adapters.md).
 
 ## Build & Checks
 
@@ -48,6 +54,7 @@ python tools/project.py check --with-local-inputs
 
 ## Documentation
 
+- [v1.3 Development Notes](docs/release/v1.3.md) — Keep audio local, notification controls and handshake diagnostics
 - [v1.2 Release Notes](docs/release/v1.2.md) — Changelog, installation notes, and current limitations
 - [Known Issues & Acceptance Matrix](docs/issues/README.md) — Open items and the `SM-X810` test matrix
 - [AirPods Models](docs/airpods-models.md) — AACP model registry and capability gating rules

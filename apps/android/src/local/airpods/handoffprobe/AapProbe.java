@@ -14,7 +14,7 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass;
 final class AapProbe {
     interface Logger { void write(String message); }
     enum Failure { COMPATIBILITY_REQUIRED, OTHER }
-    interface Listener { void ready(); void packet(byte[] data); void ended(); default void failure(Failure failure){} }
+    interface Listener { void ready(); void packet(byte[] data); void ended(); default void failure(Failure failure){} default void diagnostic(String detail, boolean transientIo){} }
     private final BluetoothDevice device;
     private final Logger logger;
     private final Handler timer = new Handler(Looper.getMainLooper());
@@ -22,6 +22,8 @@ final class AapProbe {
     private volatile boolean running;
     private volatile boolean stopped;
     private Listener listener;
+    private String detail = "蓝牙接口初始化失败";
+    private boolean transientIo;
     private Failure lastFailure=Failure.OTHER;
     private final java.util.concurrent.ExecutorService writer=java.util.concurrent.Executors.newSingleThreadExecutor();
 
@@ -91,6 +93,7 @@ final class AapProbe {
                     writer.shutdownNow();
                     logger.write("AAP_PROBE_END：通道结果不等于原生自动切换已实现。");
                     if (listener != null) {
+                        if (!received && !stopped) listener.diagnostic(detail, transientIo);
                         listener.failure(received || stopped?Failure.OTHER:lastFailure);
                         listener.ended();
                     }
@@ -108,6 +111,8 @@ final class AapProbe {
 
     private boolean attempt(boolean secure) {
         final String mode = secure ? "secure" : "insecure";
+        transientIo = false;
+        detail = "无法创建蓝牙通道";
         final BluetoothSocket current;
         try {
             String methodName = secure ? "createL2capSocket" : "createInsecureL2capSocket";
@@ -116,6 +121,7 @@ final class AapProbe {
             current = (BluetoothSocket) factory.invoke(device, 0x1001);
         } catch (Exception error) {
             if(classifyFailure(error)==Failure.COMPATIBILITY_REQUIRED)lastFailure=Failure.COMPATIBILITY_REQUIRED;
+            recordFailure(error);
             logger.write("AAP_FACTORY_FAILED " + mode + "：" + describe(error));
             return false;
         }
@@ -131,7 +137,9 @@ final class AapProbe {
         boolean handshakeResponse = false;
         try {
             logger.write("AAP_CONNECT_BEGIN " + mode + " PSM=0x1001");
+            detail = "蓝牙通道连接失败";
             current.connect();
+            detail = "初始化写入失败";
             logger.write("AAP_SOCKET_CONNECTED " + mode);
             // Repeat only initialization, following pinned LibrePods. Never request keys here.
             for(AapPackets.Step step:AapPackets.initialization()) {
@@ -140,6 +148,8 @@ final class AapProbe {
                 } else schedule(current,step.packet,step.delayMs);
             }
             logger.write("AAP_HANDSHAKE_SENT：等待耳机回应。");
+            detail = "未收到握手回应";
+            transientIo = true;
             byte[] buffer = new byte[65535];
             InputStream input = current.getInputStream();
             while (!stopped) {
@@ -197,6 +207,7 @@ final class AapProbe {
             }
         } catch (Exception error) {
             if(classifyFailure(error)==Failure.COMPATIBILITY_REQUIRED)lastFailure=Failure.COMPATIBILITY_REQUIRED;
+            recordFailure(error);
             logger.write("AAP_SESSION_RESULT " + mode + "：" + describe(error));
         } finally {
             timer.removeCallbacks(deadline);
@@ -206,6 +217,14 @@ final class AapProbe {
             logger.write("AAP_SUMMARY " + mode + " packets=" + packets + " handshakeResponse=" + handshakeResponse);
         }
         return handshakeResponse;
+    }
+
+    private void recordFailure(Exception error) {
+        Throwable cause = error instanceof InvocationTargetException
+                ? ((InvocationTargetException) error).getTargetException() : error;
+        transientIo = cause instanceof java.io.IOException && lastFailure == Failure.OTHER;
+        if (cause instanceof SecurityException) detail = "蓝牙权限被拒绝";
+        else detail += "（" + cause.getClass().getSimpleName() + "）";
     }
 
     private static int le16(byte[] bytes, int offset) { return (bytes[offset] & 255) | ((bytes[offset + 1] & 255) << 8); }

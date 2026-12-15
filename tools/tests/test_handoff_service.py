@@ -17,6 +17,9 @@ public class Manifest { public static class permission {
     'android/content/Context.java': '''package android.content;
 import java.io.*; import java.util.*;
 public class Context {
+ public String getPackageName(){return "lp.pods";}
+ public Context getResources(){return this;}
+ public int getIdentifier(String name,String type,String pkg){return "notification_handoff".equals(name)?1:0;}
  public static final int MODE_PRIVATE=0,MODE_APPEND=32768,RECEIVER_EXPORTED=2;
  public final Map<Class<?>,Object> services=new HashMap<>();
  public int registeredReceivers,unregisteredReceivers;
@@ -98,7 +101,7 @@ public class Service extends android.content.Context {
     'android/graphics/drawable/Icon.java': 'package android.graphics.drawable; public class Icon {}',
     'android/app/PendingIntent.java': '''package android.app;
 public class PendingIntent {
- public static final int FLAG_UPDATE_CURRENT=134217728,FLAG_IMMUTABLE=67108864;
+ public static final int FLAG_UPDATE_CURRENT=134217728,FLAG_IMMUTABLE=67108864,FLAG_MUTABLE=33554432;
  public final android.content.Intent intent;
  public final boolean activity;
  private PendingIntent(android.content.Intent i,boolean a){intent=i;activity=a;}
@@ -106,6 +109,22 @@ public class PendingIntent {
  public static PendingIntent getBroadcast(android.content.Context c,int r,android.content.Intent i,int f){return new PendingIntent(i,false);}
 }''',
     'local/airpods/handoffprobe/MainActivity.java': 'package local.airpods.handoffprobe; public class MainActivity {public static final class NotificationEntry extends MainActivity {}}',
+    'android/widget/RemoteViews.java': '''package android.widget;
+import android.app.PendingIntent;
+public class RemoteViews {
+ public static final String EXTRA_CHECKED="android.widget.extra.CHECKED";
+ public boolean checked;
+ public PendingIntent manual,toggle;
+ public RemoteViews(String pkg,int id){}
+ public void setTextViewText(int id,CharSequence value){}
+ public void setOnClickPendingIntent(int id,PendingIntent pi){manual=pi;}
+ public void setCompoundButtonChecked(int id,boolean value){checked=value;}
+ public void setOnCheckedChangeResponse(int id,RemoteResponse r){toggle=r.pi;}
+ public static class RemoteResponse {
+  PendingIntent pi;
+  public static RemoteResponse fromPendingIntent(PendingIntent pi){RemoteResponse r=new RemoteResponse();r.pi=pi;return r;}
+ }
+}''',
     'android/app/Notification.java': '''package android.app;
 import java.util.*;
 public class Notification {
@@ -114,6 +133,8 @@ public class Notification {
  public final List<String> actionTitles=new ArrayList<>();
  public final List<PendingIntent> actionIntents=new ArrayList<>();
  public static class Style {}
+ public static class DecoratedCustomViewStyle extends Style {}
+ public android.widget.RemoteViews big;
  public static class BigTextStyle extends Style {public BigTextStyle bigText(CharSequence cs){return this;}}
  public static class Action {
   public final String title;
@@ -136,6 +157,7 @@ public class Notification {
   public Builder setAutoCancel(boolean b){return this;}
   public Builder setContentIntent(PendingIntent p){n.contentIntent=p;return this;}
   public Builder setStyle(Style s){return this;}
+  public Builder setCustomBigContentView(android.widget.RemoteViews view){n.big=view;return this;}
   public Builder addAction(Action a){if(a!=null){n.actionTitles.add(a.title);n.actionIntents.add(a.intent);}return this;}
   public Notification build(){return n;}}}''',
     'android/app/NotificationChannel.java': 'package android.app; public class NotificationChannel {public NotificationChannel(String a,String b,int c){}}',
@@ -149,7 +171,7 @@ public class NotificationManager {
  public void notify(int i,Notification n){lastNotifyId=i;lastNotification=n;}
  public boolean isNotificationListenerAccessGranted(android.content.ComponentName c){return notificationAccessGranted;}
 }''',
-    'android/R.java': 'package android; public class R {public static class drawable {public static final int stat_sys_data_bluetooth=1;}}',
+    'android/R.java': 'package android; public class R {public static class id {public static final int title=1,text1=2,button1=3,button2=4;}public static class drawable {public static final int stat_sys_data_bluetooth=1;}}',
     'android/bluetooth/BluetoothAdapter.java': '''package android.bluetooth;
 import java.util.*;
 public class BluetoothAdapter {
@@ -355,7 +377,7 @@ class RootEnvironment {
     PACKAGE + 'AapProbe.java': '''package local.airpods.handoffprobe;
 class AapProbe {
  interface Logger {void write(String m);}enum Failure {COMPATIBILITY_REQUIRED,OTHER}
- interface Listener {void ready();void packet(byte[] b);void ended();default void failure(Failure f){}}
+ interface Listener {void ready();void packet(byte[] b);void ended();default void failure(Failure f){} default void diagnostic(String detail,boolean transientIo){}}
  static final java.util.List<AapProbe> created=new java.util.ArrayList<>();
  static boolean failStart=false;
  final Listener listener;
@@ -971,6 +993,13 @@ public class HandoffLifecycleTest {
    case "session-lifecycle":sessionLifecycleStability();break;
    case "target-output-gate":speakerRouteSkipsHandoffAndManualTakeWorks();break;
    case "auto-start-and-notification":autoStartAndNotificationActions();break;
+   case "notification-routing":notificationRouting();break;
+   case "keep-local-pending":keepLocalPending();break;
+   case "keep-local":keepLocal();break;
+   case "keep-local-Speaker":keepLocalSpeaker();break;
+   case "keep-local-Idle":keepLocalIdle();break;
+   case "keep-local-PeerFirst":keepLocalPeerFirst();break;
+   case "keep-local-Queue":keepLocalQueue();break;
    case "remote-audio-source-release":remoteAudioSourceReleasesStaleA2dp();break;
    case "remote-audio-source-takeover":remoteAudioSourceYieldsActivePlayback();break;
    case "takeover-grace-reclaim":takeoverGraceReclaimsOnce();break;
@@ -1446,6 +1475,121 @@ public class HandoffLifecycleTest {
   expect(f.disconnects==0,"watch access loss cancels a due release even if access returns before CONNECTED");
   f.service.onDestroy();
  }
+ static void notificationRouting()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  NotificationManager nm=f.service.getSystemService(NotificationManager.class);
+  NotificationActionReceiver receiver=new NotificationActionReceiver();
+  android.widget.RemoteViews view=nm.lastNotification.big;
+  expect(view!=null && !view.checked,"ready notification has an unchecked switch");
+  long before=f.claims();
+  receiver.onReceive(f.service,view.manual.intent);
+  expect(f.claims()==before+1 && !HandoffService.keepLocalEnabled(f.service,TARGET),"one shot does not pin");
+  String checked=android.widget.RemoteViews.EXTRA_CHECKED;
+  Intent toggle=view.toggle.intent;
+  receiver.onReceive(f.service,toggle.putExtra(checked,true));
+  expect(nm.lastNotification.big.checked && HandoffService.keepLocalEnabled(f.service,TARGET),"pin persisted and reflected");
+  receiver.onReceive(f.service,new Intent(HandoffService.ACTION_KEEP_LOCAL).putExtra("address",PEER).putExtra(checked,true));
+  expect(!HandoffService.keepLocalEnabled(f.service,PEER),"stale headset ignored");
+  receiver.onReceive(f.service,nm.lastNotification.big.toggle.intent.putExtra(checked,false));
+  expect(!nm.lastNotification.big.checked && !HandoffService.keepLocalEnabled(f.service,TARGET),"switch off");
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  expect(nm.lastNotification.big.checked,"app changes refresh notification");
+  f.service.onStartCommand(f.start.putExtra(HandoffService.EXTRA_SESSION_MODE,"CONTROL_ONLY"),0,2);
+  expect(nm.lastNotification.big==null,"control-only hides routing controls");
+  receiver.onReceive(f.service,toggle.putExtra(checked,false));
+  expect(HandoffService.keepLocalEnabled(f.service,TARGET),"stale toggle ignored after downgrade");
+  f.service.onDestroy();
+ }
+ static void keepLocalPending()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.manager.active.add(new MediaController(PlaybackState.STATE_PLAYING));
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  long before=f.claims();
+  f.audioSource(f.probe,3);
+  expect(f.claims()==before+1,"peer discovery starts pending play without immediate double claim");
+  f.audioSource(f.probe,3);
+  f.audioSource(f.probe,3);
+  expect(f.claims()==before+2,"later peer report spends only one retry");
+  f.service.onDestroy();
+ }
+ static void keepLocalSpeaker()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  f.autoTake();
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  AudioManager audio=(AudioManager)get(f.service,"audio");
+  audio.attributesDevices=Collections.singletonList(new AudioDeviceInfo(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,"","Speaker"));
+  long before=f.claims();
+  f.probe.listener.packet(RoutingPackets.ownership(false));
+  expect(f.claims()==before,"speaker route blocks automatic reclaim");
+  enableTargetOutputRoute(f.service);
+  f.probe.listener.packet(RoutingPackets.ownership(false));
+  expect(f.claims()==before+1,"skipping speaker must not spend retry");
+  f.service.onDestroy();
+ }
+ static void keepLocalIdle()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  f.audioSource(f.probe,3);
+  f.probe.packets.clear();
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  expect(f.claims()==1,"idle pin still requests ownership");
+  expect(f.probe.packets.stream().noneMatch(p->Arrays.equals(p,RoutingPackets.mediaInformation(SELF,PEER,true))),"idle pin must not report playing");
+  expect(f.probe.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.mediaInformation(SELF,PEER,false))),"report idle");
+  f.service.onDestroy();
+ }
+ static void keepLocalPeerFirst()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  f.manager.active.add(new MediaController(PlaybackState.STATE_PLAYING));
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  long before=f.claims();
+  f.audioSource(f.probe,3);
+  f.audioSource(f.probe,3);
+  expect(f.claims()==before+1,"first peer source without local history triggers exactly one retry");
+  expect(f.probe.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.hijack(PEER))),"new peer receives retry");
+  f.service.onDestroy();
+ }
+ static void keepLocalQueue()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  f.autoTake();
+  f.probe.packets.clear();
+  f.probe.holdWrites=true;
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(RoutingPackets.ownership(false));
+  expect(!f.probe.queued.isEmpty(),"pin writes queued");
+  HandoffService.setKeepLocal(f.service,TARGET,false);
+  f.probe.flush();
+  expect(f.probe.packets.isEmpty(),"disable invalidates pin and retry packets");
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  HandoffService.manualHandoff(TARGET);
+  HandoffService.setKeepLocal(f.service,TARGET,false);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.flush();
+  expect(f.claims()==2,"explicit manual and newest pin survive fast toggle");
+  f.service.onDestroy();
+ }
+ static void keepLocal()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  MediaController player=f.autoTake();
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  expect(HandoffService.keepLocalEnabled(f.service,TARGET) && !HandoffService.keepLocalEnabled(f.service,PEER),"per headset");
+  expect(HandoffService.sessionStatus(TARGET).handoffDescription.contains("保持在本机"),"pinned status");
+  long before=f.claims();
+  for(int i=0;i<4;i++){
+   f.probe.listener.packet(RoutingPackets.ownership(false));
+   f.audioSource(f.probe,3);
+   f.handler.advanceBy(6000);
+  }
+  expect(player.paused==0 && f.disconnects==0 && f.claims()==before+1,"keep local blocks pause and yields with one reclaim");
+  HandoffService.setKeepLocal(f.service,TARGET,false);
+  f.probe.listener.packet(RoutingPackets.ownership(false));
+  expect(player.paused==1 && f.disconnects==1,"normal yield resumes");
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  expect(!((AudioLinkPolicy)get(f.service,"audioLink")).isYielded(),"enable clears yielded suppression");
+  f.service.onDestroy();
+ }
  static void remoteAudioSourceYieldsActivePlayback()throws Exception{
   AapProbe.failStart=false;AapProbe.created.clear();
   MediaSessionManager manager=new MediaSessionManager();
@@ -1772,6 +1916,27 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_confirmed_remote_takeover_yields_active_livestream(self):
         self.run_scenario('remote-audio-source-takeover')
+
+    def test_notification_routing(self):
+        self.run_scenario('notification-routing')
+
+    def test_keep_local_pending(self):
+        self.run_scenario('keep-local-pending')
+
+    def test_keep_local_speaker(self):
+        self.run_scenario('keep-local-Speaker')
+
+    def test_keep_local_idle(self):
+        self.run_scenario('keep-local-Idle')
+
+    def test_keep_local_peerfirst(self):
+        self.run_scenario('keep-local-PeerFirst')
+
+    def test_keep_local_queue(self):
+        self.run_scenario('keep-local-Queue')
+
+    def test_keep_local(self):
+        self.run_scenario('keep-local')
 
     def test_takeover_grace_reclaims_once(self):
         self.run_scenario('takeover-grace-reclaim')

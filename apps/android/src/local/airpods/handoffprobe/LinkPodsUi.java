@@ -43,7 +43,7 @@ final class LinkPodsUi {
     }
 
     static final String HOME="设备", CONNECTION="连接与诊断", SETTINGS="设置与日志";
-    private static final String VERSION_LABEL="LinkPods v1.2 (build 103)";
+    private static final String VERSION_LABEL="LinkPods v1.3 (build 104)";
 
     private final Activity activity;
     private final Actions actions;
@@ -79,6 +79,7 @@ final class LinkPodsUi {
     // Observed state, re-applied after each render.
     private EarbudSnapshot snapshot;
     private SessionStatus sessionStatus;
+    private PodControls.GlassSwitch keepLocalSwitch;
     private SamsungAudioSnapshot audioSnapshot;
     private ConnectionPolicy.Snapshot capabilities;
     private boolean mediaGranted;
@@ -260,6 +261,7 @@ final class LinkPodsUi {
         sidebarDevice=navItem(sidebar,"◉",HOME,actions.deviceName());
         navItem(sidebar,"⇄",CONNECTION,"交接操作与音频诊断");
         navItem(sidebar,"⚙",SETTINGS,"目标耳机、权限与运行记录");
+        keepLocalRow(sidebar);
         View spacer=new View(activity);sidebar.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
         TextView version=text(VERSION_LABEL,11,t.muted);version.setPadding(dp(12),dp(20),0,0);sidebar.addView(version);
     }
@@ -432,12 +434,30 @@ final class LinkPodsUi {
 
     // ---------------------------------------------------------------- CONNECTION
 
+    private void keepLocalRow(LinearLayout parent){
+        LinearLayout row=listRow(parent);
+        if(tablet)row.setPadding(dp(12),dp(12),0,dp(12));
+        String label="保持在本机";
+        titled(row,label,"自动交接时不主动让出耳机或暂停本机播放",t.ink);
+        keepLocalSwitch=new PodControls.GlassSwitch(activity,t.dark,label,value->{
+            HandoffService.setKeepLocal(activity,target,value==1);
+            bindKeepLocal();
+        });
+        row.addView(keepLocalSwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
+        bindKeepLocal();
+    }
+
+    private void bindKeepLocal(){
+        if(keepLocalSwitch!=null)keepLocalSwitch.bind(HandoffService.keepLocalEnabled(activity,target),!target.isEmpty());
+    }
+
     private void connectionPage(){
         summaryCard();
         section("交接操作");
         LinearLayout ops=card();
         actionRow(ops,"连接耳机（仅控制）","直接建立耳机控制通道，不接管音频",t.accent,actions::connectEarbuds);
         actionRow(ops,"启用自动交接","根据本机播放状态协调耳机交接",t.accent,actions::enableHandoff);
+        if(!tablet)keepLocalRow(ops);
         actionRow(ops,"手动切换到此耳机","立即请求把耳机音频切到本机",t.accent,actions::manualHandoff);
         actionRow(ops,"关闭自动交接（保留控制）",null,t.accent,actions::disableHandoff);
         actionRow(ops,"停止连接",null,t.danger,actions::stopConnection);
@@ -584,6 +604,7 @@ final class LinkPodsUi {
         if(!target.equals(nextTarget)){target=nextTarget;lastLeft=null;lastRight=null;lastCase=null;if(noise!=null)noise.resetCapabilities();}
         if(state==null)state=EarbudSnapshot.empty(target,null);
         snapshot=state;sessionStatus=status;
+        bindKeepLocal();
         String name=actions.deviceName();
         if(sidebarDevice!=null)sidebarDevice.setText(name);
         if(heroName!=null)heroName.setText(name);

@@ -17,6 +17,13 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             }
             return;
         }
+        if (HandoffService.ACTION_KEEP_LOCAL.equals(action)) {
+            if (intent.hasExtra(android.widget.RemoteViews.EXTRA_CHECKED)) {
+                HandoffService.setKeepLocalFromNotification(intent.getStringExtra("address"),
+                        intent.getBooleanExtra(android.widget.RemoteViews.EXTRA_CHECKED, false));
+            }
+            return;
+        }
         if (HandoffService.ACTION_MANUAL_HANDOFF.equals(action)) {
             String target = intent.getStringExtra("address");
             if (target != null && !target.isEmpty()) {

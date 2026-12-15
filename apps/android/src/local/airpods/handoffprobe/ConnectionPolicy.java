@@ -16,6 +16,7 @@ public final class ConnectionPolicy {
     private String target="",description="控制服务未运行";
     private Phase phase=Phase.IDLE;
     private long generation;
+    private boolean initialRetryUsed;
     private boolean fallbackUsed,directWorked,bridge,sessionReady,compatibilityEvidence;
     public synchronized long generation(){return generation;}
     public synchronized boolean fallbackUsed(){return fallbackUsed;}
@@ -38,7 +39,7 @@ public final class ConnectionPolicy {
             && (phase==Phase.DIRECT_CONNECTING || phase==Phase.DIRECT_READY
                 || phase==Phase.RECONNECTING || phase==Phase.BRIDGE_PREPARING);
         if(!upgrade && phase!=Phase.IDLE && phase!=Phase.FAILED && phase!=Phase.STOPPED)return Action.NONE;
-        if(!upgrade){directWorked=false;compatibilityEvidence=false;}
+        if(!upgrade){initialRetryUsed=false;directWorked=false;compatibilityEvidence=false;}
         target=address;++generation;bridge=preparedBridge;sessionReady=false;
         phase=bridge?Phase.BRIDGE_CONNECTING:Phase.DIRECT_CONNECTING;
         description=bridge?"已准备桥接，等待控制通道握手；交接未验证":"直接连接控制通道，无需 Root；交接未验证";
@@ -57,9 +58,19 @@ public final class ConnectionPolicy {
         return ended(expected,address,compatibilityRequired,true);
     }
     public synchronized Action ended(long expected,String address,boolean compatibilityRequired,boolean allowBridgeFallback){
+        return ended(expected,address,compatibilityRequired,allowBridgeFallback,"",false);
+    }
+    public synchronized Action ended(long expected,String address,boolean compatibilityRequired,
+                                     boolean allowBridgeFallback,String detail,boolean transientIo){
         if(!accepts(expected,address) || (phase!=Phase.DIRECT_CONNECTING && phase!=Phase.BRIDGE_CONNECTING && phase!=Phase.DIRECT_READY && phase!=Phase.BRIDGE_READY))return Action.NONE;
         if(sessionReady || (!bridge && directWorked)){
             phase=Phase.RECONNECTING;description=bridge?"桥接控制通道断开，等待重连":"直连控制通道断开，等待直接重连（不请求 Root）";
+            return Action.RECONNECT;
+        }
+        if (!bridge && !compatibilityRequired && transientIo && !initialRetryUsed) {
+            initialRetryUsed = true;
+            phase = Phase.RECONNECTING;
+            description = detail + "，5 秒后重试一次直连";
             return Action.RECONNECT;
         }
         if(compatibilityRequired) compatibilityEvidence=true;
@@ -71,6 +82,10 @@ public final class ConnectionPolicy {
             fallbackUsed=true;phase=Phase.BRIDGE_PREPARING;
             description="直连握手失败，尝试匹配适配器与已有 Root；不运行临时 Root";
             return Action.PREPARE_BRIDGE;
+        }
+        if (!bridge && !compatibilityRequired && !detail.isEmpty()) {
+            fail("直连握手未完成：" + detail + "；请检查系统蓝牙连接后重试");
+            return Action.NONE;
         }
         fail(bridge?"桥接后的控制通道握手失败":fallbackUsed?"直连握手失败；本次服务的已有 Root 回退已用尽":"直连握手未完成；可重试或手动准备桥接，未请求 Root");return Action.NONE;
     }
