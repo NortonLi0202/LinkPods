@@ -9,6 +9,17 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'local/airpods/handoffprobe/'
 STUBS = {
+    PACKAGE + 'CompanionLink.java': '''package local.airpods.handoffprobe;
+class CompanionLink {
+ static final int MIN_IDLE_RELEASE_SEC=1,MAX_IDLE_RELEASE_SEC=15,DEFAULT_IDLE_RELEASE_SEC=5;
+ static boolean profileOnly(){return true;}
+ static boolean enabled(android.content.Context c,String mac){return false;}
+ static int idleReleaseSeconds(android.content.Context c){return DEFAULT_IDLE_RELEASE_SEC;}
+ static void setIdleReleaseSeconds(android.content.Context c,int s){}
+ static long idleReleaseDelayMs(android.content.Context c){return DEFAULT_IDLE_RELEASE_SEC*1000L;}
+ static String submit(android.content.Context c,android.bluetooth.BluetoothDevice d,boolean connect){return "disabled";}
+}''',
+
     'android/Manifest.java': '''package android;
 public class Manifest { public static class permission {
  public static final String BLUETOOTH_CONNECT="android.permission.BLUETOOTH_CONNECT";
@@ -36,6 +47,7 @@ public class Build {
     'android/os/IBinder.java': 'package android.os; public interface IBinder {}',
     'android/os/Handler.java': '''package android.os;
 public class Handler {
+ public boolean hasCallbacks(Runnable r){return false;}
  public Handler(Looper l){}
  public boolean post(Runnable r){r.run();return true;}
  public boolean postDelayed(Runnable r,long d){return true;}
@@ -294,6 +306,7 @@ public class AudioManager {
  public static abstract class AudioPlaybackCallback{public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> c){}}
  public AudioDeviceInfo[] getDevices(int f){return new AudioDeviceInfo[0];}
  public int getMode(){return MODE_NORMAL;}
+ public boolean isMusicActive(){return true;}
  public AudioDeviceInfo getCommunicationDevice(){return null;}
  public List<AudioPlaybackConfiguration> getActivePlaybackConfigurations(){return Collections.emptyList();}
  public List<AudioDeviceInfo> getAudioDevicesForAttributes(AudioAttributes a){return Collections.emptyList();}
@@ -650,7 +663,7 @@ class MainActivityBridgeTests(unittest.TestCase):
                 target.write_text(content, encoding='utf-8')
                 files.append(str(target))
             package = ROOT / 'apps/android/src' / PACKAGE
-            names = ('MainActivity', 'HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode',
+            names = ('RootlessPolicy', 'MainActivity', 'HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode',
                      'SessionStatus', 'StatusSummary', 'StatusSummaryPolicy', 'AutoStartPolicy', 'BluetoothAutoStartReceiver', 'NotificationActionReceiver',
                      'SamsungAudioMonitor', 'SamsungAudioSnapshot',
                      'SamsungAudioPolicy', 'RoutingPolicy', 'AudioLinkPolicy',

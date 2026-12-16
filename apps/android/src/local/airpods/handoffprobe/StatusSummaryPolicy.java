@@ -38,6 +38,19 @@ public final class StatusSummaryPolicy {
                     StatusSummary.PrimaryAction.START_CONTROL);
         }
         if (!session.channelReady) {
+            if (session.mode == SessionMode.AUTO_HANDOFF && session.fallbackEnabled) {
+                if (!hasNotificationPermission) {
+                    return new StatusSummary(StatusSummary.Level.ATTENTION, "免 Root 交接需要媒体监听权限",
+                            "允许通知使用权后，才能响应播放和暂停。", StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
+                }
+                boolean disconnected = audio != null && audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED;
+                String route = audio == null ? "本机音频状态未知" :
+                        SamsungAudioPolicy.isTargetOutputConfirmed(audio) ? "系统报告目标耳机为输出" :
+                        disconnected ? "等待本机播放" : "目标输出尚未确认";
+                return new StatusSummary(StatusSummary.Level.ATTENTION, "免 Root 交接实验 · " + route,
+                        "耳机控制通道未就绪；暂停后按设定时长自动让出，或点按钮立即让出。",
+                        disconnected ? StatusSummary.PrimaryAction.MANUAL_HANDOFF : StatusSummary.PrimaryAction.MANUAL_YIELD);
+            }
             if (bridgeRequired) {
                 return new StatusSummary(
                         StatusSummary.Level.UNAVAILABLE,
@@ -71,7 +84,7 @@ public final class StatusSummaryPolicy {
             if (session.audioYielded && (audio == null || audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED)) {
                 return new StatusSummary(
                         StatusSummary.Level.NORMAL,
-                        "音频已让出给其他设备",
+                        "音频已让出，对端状态未知",
                         "控制会话保持就绪；本机播放将自动切回，也可点击手动切换。如需本机外放请切为纯控制模式。",
                         StatusSummary.PrimaryAction.MANUAL_HANDOFF);
             }

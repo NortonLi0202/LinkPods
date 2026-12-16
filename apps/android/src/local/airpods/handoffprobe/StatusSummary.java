@@ -26,6 +26,7 @@ public final class StatusSummary {
         PREPARE_BRIDGE("打开应用准备桥接"),
         GRANT_NOTIFICATION_ACCESS("授予媒体监听权限"),
         MANUAL_HANDOFF("手动切换"),
+        MANUAL_YIELD("让出音频"),
         OPEN_APP("查看状态");
 
         public final String label;
