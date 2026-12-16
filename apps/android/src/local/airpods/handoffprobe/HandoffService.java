@@ -120,6 +120,8 @@ public final class HandoffService extends Service {
             if (stopped || current != HandoffService.this || deviceConfig == null || !address.equals(deviceConfig.target)) return;
             pendingListeningModeLabel = "";
             owns = null;
+            earDetectionPolicy.reset();
+            earPausedPlayers.clear();
             clearAudioSource();
             log("SESSION_ENDED");
             log("BACKEND " + BackendPolicy.select(false, false, false, false));
@@ -146,7 +148,11 @@ public final class HandoffService extends Service {
             boolean ready = controlSession.isReady();
             log("PLAYER package=" + packageName + " token=" + playerId
                 + " state=" + state + " ready=" + ready);
-            if (state == 3) cancelPendingRemoteRelease();
+            if (state == 3) {
+                cancelPendingRemoteRelease();
+                earDetectionPolicy.onExternalPlaybackStarted();
+                earPausedPlayers.clear();
+            }
             boolean bounce = SystemClock.elapsedRealtime() < yieldCooldownUntil
                     && yieldedPlayers.contains(playerId);
             RoutingPolicy.Action action = policy.onPlayback(playerId, state, !bounce);
@@ -332,6 +338,28 @@ public final class HandoffService extends Service {
     private boolean keepLocal;
     private boolean localRetryUsed;
     private volatile long keepLocalGeneration;
+    private final EarDetectionPolicy earDetectionPolicy = new EarDetectionPolicy();
+    private final Set<String> earPausedPlayers = new HashSet<>();
+    private volatile boolean earAutoPause;
+
+    static boolean earAutoPauseEnabled(android.content.Context context, String address) {
+        return address != null && !address.isEmpty() && context.getSharedPreferences("devices", MODE_PRIVATE)
+                .getBoolean("earAutoPause." + address, false);
+    }
+
+    static void setEarAutoPause(android.content.Context context, String address, boolean enabled) {
+        if (address == null || address.isEmpty()) return;
+        context.getSharedPreferences("devices", MODE_PRIVATE).edit()
+                .putBoolean("earAutoPause." + address, enabled).apply();
+        HandoffService service = current;
+        if (service == null || service.stopped || service.deviceConfig == null
+                || !address.equalsIgnoreCase(service.deviceConfig.target)) return;
+        service.earAutoPause = enabled;
+        if (!enabled) {
+            service.earDetectionPolicy.reset();
+            service.earPausedPlayers.clear();
+        }
+    }
 
     static boolean keepLocalEnabled(android.content.Context context, String address) {
         return !address.isEmpty() && context.getSharedPreferences("devices", MODE_PRIVATE)
@@ -641,6 +669,7 @@ public final class HandoffService extends Service {
         if (deviceConfig == null) controlSession.begin(requested.target);
         deviceConfig = merged;
         keepLocal = keepLocalEnabled(this, deviceConfig.target);
+        earAutoPause = earAutoPauseEnabled(this, deviceConfig.target);
         autoStartedSession = intent.getBooleanExtra(EXTRA_AUTO_STARTED, false);
         selfMac = deviceConfig.local;
         if (audioMonitor != null) audioMonitor.setTargetAddress(deviceConfig.target);
@@ -926,6 +955,25 @@ public final class HandoffService extends Service {
 
     private void receive(byte[] data) {
         if (stopped) return;
+        int[] ear = EarDetectionPolicy.parse(data);
+        if (ear != null) {
+            boolean allowMedia = mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()
+                    && playbackWatch != null && playbackWatch.isActive()
+                    && audioMonitor != null && deviceConfig != null
+                    && SamsungAudioPolicy.isTargetOutputConfirmed(audioMonitor.snapshot(deviceConfig.target));
+            EarDetectionPolicy.Action earAction = earDetectionPolicy.onReport(
+                    ear[0], ear[1], earAutoPause, hasSyncedPlayback(), allowMedia, SystemClock.elapsedRealtime());
+            if (earAction == EarDetectionPolicy.Action.PAUSE && playbackWatch != null) {
+                earPausedPlayers.clear();
+                playbackWatch.pauseActive(earPausedPlayers);
+                if (earPausedPlayers.isEmpty()) earDetectionPolicy.onExternalPlaybackStarted();
+                log("EAR_DETECTION action=PAUSE paused=" + earPausedPlayers.size());
+            } else if (earAction == EarDetectionPolicy.Action.RESUME && playbackWatch != null) {
+                playbackWatch.resumePlayers(earPausedPlayers);
+                log("EAR_DETECTION action=RESUME resumed=" + earPausedPlayers.size());
+                earPausedPlayers.clear();
+            }
+        }
         Boolean ownership = RoutingPackets.ownershipEvent(data, data.length);
         if (ownership != null && mode.allowsRouting() && !audioLink.isYielded()) {
             Boolean previous = owns;

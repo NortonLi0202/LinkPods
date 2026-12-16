@@ -83,6 +83,7 @@ final class LinkPodsUi {
     private SessionStatus sessionStatus;
     private PodControls.GlassSwitch keepLocalSwitch;
     private PodControls.GlassSwitch bleBatterySwitch;
+    private PodControls.GlassSwitch earAutoPauseSwitch;
     private BleBatteryPolicy.Snapshot bleSnapshot;
     private SamsungAudioSnapshot audioSnapshot;
     private ConnectionPolicy.Snapshot capabilities;
@@ -446,13 +447,19 @@ final class LinkPodsUi {
         keepLocalSwitch=new PodControls.GlassSwitch(activity,t.dark,label,value->{
             HandoffService.setKeepLocal(activity,target,value==1);
             bindKeepLocal();
+        bindEarAutoPause();
         });
         row.addView(keepLocalSwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
         bindKeepLocal();
+        bindEarAutoPause();
     }
 
     private void bindKeepLocal(){
         if(keepLocalSwitch!=null)keepLocalSwitch.bind(HandoffService.keepLocalEnabled(activity,target),!target.isEmpty());
+    }
+
+    private void bindEarAutoPause(){
+        if(earAutoPauseSwitch!=null)earAutoPauseSwitch.bind(HandoffService.earAutoPauseEnabled(activity,target),!target.isEmpty());
     }
 
     private void connectionPage(){
@@ -525,6 +532,14 @@ final class LinkPodsUi {
         });
         bleRow.addView(bleBatterySwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
         bleBatterySwitch.bind(actions.isBleBatteryEnabled(),true);
+        LinearLayout earRow=listRow(perms);
+        titled(earRow,"入耳检测自动暂停/续播","自动交接下摘下暂停、60 秒内戴回续播；不自动播放手动暂停的媒体",t.ink);
+        earAutoPauseSwitch=new PodControls.GlassSwitch(activity,t.dark,"入耳检测自动暂停/续播",value->{
+            HandoffService.setEarAutoPause(activity,target,value==1);
+            bindEarAutoPause();
+        });
+        earRow.addView(earAutoPauseSwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
+        bindEarAutoPause();
 
         section("运行记录");
         LinearLayout logs=card();
@@ -654,6 +669,7 @@ final class LinkPodsUi {
         if(state==null)state=EarbudSnapshot.empty(target,null);
         snapshot=state;sessionStatus=status;
         bindKeepLocal();
+        bindEarAutoPause();
         String name=actions.deviceName();
         if(sidebarDevice!=null)sidebarDevice.setText(name);
         if(heroName!=null)heroName.setText(name);

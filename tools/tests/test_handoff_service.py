@@ -226,7 +226,7 @@ public class PlaybackState {public static final int STATE_PAUSED=2,STATE_PLAYING
     'android/media/session/MediaController.java': '''package android.media.session;
 import java.util.*;
 public class MediaController {
- public final Set<Callback> callbacks=new HashSet<>(); public int registered,unregistered,paused;
+ public final Set<Callback> callbacks=new HashSet<>(); public int registered,unregistered,paused,played;
  private int playbackState=3;
  private String pkg="host.player";
  private final MediaSession.Token token=new MediaSession.Token();
@@ -245,6 +245,7 @@ public class MediaController {
   private final MediaController owner;
   TransportControls(MediaController o){owner=o;}
   public void pause(){owner.paused++;}
+  public void play(){owner.played++;}
  }
 }''',
     'android/media/session/MediaSessionManager.java': '''package android.media.session;
@@ -1017,6 +1018,7 @@ public class HandoffLifecycleTest {
    case "remote-release-access-lost":remoteReleaseRequiresKnownIdle();break;
    case "yielded-truth-and-disconnect-failure":yieldedTruthAndDisconnectFailure();break;
    case "unknown-local-identity-audio-source":unknownLocalIdentitySkipsPeerLearning();break;
+   case "ear-detection-pause-resume":earDetectionPauseAndResume();break;
    default:throw new AssertionError("unknown scenario");
   }
   System.out.println("PASS: service lifecycle "+args[0]);
@@ -1894,6 +1896,30 @@ public class HandoffLifecycleTest {
   expect("".equals(get(svc,"peerMac")),"unknown local identity leaves peerMac unlearned");
   svc.onDestroy();
  }
+ static void earDetectionPauseAndResume()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  MediaController player=new MediaController(PlaybackState.STATE_PLAYING);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  byte[] inEar={4,0,4,0,6,0,0,0};
+  byte[] outEar={4,0,4,0,6,0,1,0};
+  // Disabled by default: ear removal must not pause playback.
+  f.probe.listener.packet(inEar);
+  f.probe.listener.packet(outEar);
+  expect(player.paused==0,"ear detection disabled by default must not pause");
+  // Enable opt-in toggle and establish in-ear baseline.
+  HandoffService.setEarAutoPause(f.service,TARGET,true);
+  f.probe.listener.packet(inEar);
+  f.probe.listener.packet(outEar);
+  expect(player.paused==1,"removing earbud pauses active playback when enabled");
+  // Simulate paused playback state, then re-insert within threshold.
+  player.setPlaybackState(2);
+  for(MediaController.Callback cb:player.callbacks)cb.onPlaybackStateChanged(new PlaybackState(2));
+  f.probe.listener.packet(inEar);
+  expect(player.played==1,"re-inserting earbud within threshold resumes ear-paused player");
+  f.service.onDestroy();
+ }
 }''',
 }
 
@@ -2007,6 +2033,9 @@ class HandoffLifecycleTests(unittest.TestCase):
     def test_unknown_local_identity_skips_peer_learning(self):
         self.run_scenario('unknown-local-identity-audio-source')
 
+    def test_ear_detection_pause_and_resume(self):
+        self.run_scenario('ear-detection-pause-resume')
+
     def run_scenario(self, scenario):
         jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None
         javac = shutil.which('javac', path=str(jdk) if jdk else None)
@@ -2027,7 +2056,7 @@ class HandoffLifecycleTests(unittest.TestCase):
                      'SamsungAudioMonitor', 'SamsungAudioSnapshot', 'SamsungAudioPolicy',
                      'RoutingPolicy', 'AudioLinkPolicy', 'PeerRoutingPolicy', 'DeviceConfig',
                      'ConnectionPolicy', 'RoutingPackets', 'AapPackets', 'SmartRouting',
-                     'EarbudCommands', 'EarbudSnapshot', 'AirPodsModels', 'AirPodsInformation',
+                     'EarbudCommands', 'EarbudSnapshot', 'EarDetectionPolicy', 'AirPodsModels', 'AirPodsInformation',
                      'BackendPolicy')
             files += [str(package / (name + '.java')) for name in names]
             compiled = subprocess.run([javac, '-encoding', 'UTF-8', '-d', str(output), *files],
