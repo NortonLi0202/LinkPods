@@ -64,6 +64,7 @@ public class MediaController {
   private final MediaController owner;
   TransportControls(MediaController o){owner=o;}
   public void pause(){if(owner.rejectPause)throw new IllegalStateException("session ended");owner.paused++;}
+  public void play(){}
  }
 }''',
     'android/media/session/MediaSessionManager.java': '''package android.media.session;

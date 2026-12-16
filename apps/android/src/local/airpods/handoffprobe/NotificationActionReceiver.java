@@ -31,5 +31,12 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             }
             return;
         }
+        if (HandoffService.ACTION_MANUAL_YIELD.equals(action)) {
+            String target = intent.getStringExtra("address");
+            if (target != null && !target.isEmpty()) {
+                HandoffService.manualYield(target);
+            }
+            return;
+        }
     }
 }

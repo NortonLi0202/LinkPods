@@ -83,6 +83,28 @@ final class LinkPodsUi {
     private SessionStatus sessionStatus;
     private PodControls.GlassSwitch keepLocalSwitch;
     private PodControls.GlassSwitch bleBatterySwitch;
+    private TextView fallbackTitle;
+    private PodControls.VolumeSlider idleReleaseSlider;
+    private TextView idleReleaseValue,idleReleaseHint;
+    private String versionLabel() {
+        return "lp.pods.lab".equals(activity.getPackageName()) ? "LinkPods Lab v1.4" : VERSION_LABEL;
+    }
+    private void bindFallback() {
+        if (fallbackTitle != null) {
+            String state = target.isEmpty() ? "未选耳机" : CompanionLink.enabled(activity,target) ? "已开启" : "已关闭";
+            fallbackTitle.setText("免 Root 交接实验 · " + state);
+        }
+        if (idleReleaseSlider != null && idleReleaseValue != null && idleReleaseHint != null) {
+            int sec = CompanionLink.idleReleaseSeconds(activity);
+            int max = CompanionLink.MAX_IDLE_RELEASE_SEC - CompanionLink.MIN_IDLE_RELEASE_SEC;
+            idleReleaseSlider.bind(sec - CompanionLink.MIN_IDLE_RELEASE_SEC, max, true);
+            idleReleaseValue.setText(sec + " 秒");
+            idleReleaseHint.setText(sec <= 2
+                    ? "1–2 秒切回最快，切视频或缓冲时可能短暂断开"
+                    : "暂停超过此时长后自动释放耳机给其他设备（建议 3–5 秒）");
+        }
+    }
+    private PodControls.GlassSwitch earAutoPauseSwitch;
     private BleBatteryPolicy.Snapshot bleSnapshot;
     private SamsungAudioSnapshot audioSnapshot;
     private ConnectionPolicy.Snapshot capabilities;
@@ -267,7 +289,7 @@ final class LinkPodsUi {
         navItem(sidebar,"⚙",SETTINGS,"目标耳机、权限与运行记录");
         keepLocalRow(sidebar);
         View spacer=new View(activity);sidebar.addView(spacer,new LinearLayout.LayoutParams(-1,0,1));
-        TextView version=text(VERSION_LABEL,11,t.muted);version.setPadding(dp(12),dp(20),0,0);sidebar.addView(version);
+        TextView version=text(versionLabel(),11,t.muted);version.setPadding(dp(12),dp(20),0,0);sidebar.addView(version);
     }
 
     private TextView navItem(LinearLayout sidebar,String glyph,String destination,String subtitle){
@@ -446,13 +468,20 @@ final class LinkPodsUi {
         keepLocalSwitch=new PodControls.GlassSwitch(activity,t.dark,label,value->{
             HandoffService.setKeepLocal(activity,target,value==1);
             bindKeepLocal();
+        bindEarAutoPause();
         });
         row.addView(keepLocalSwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
         bindKeepLocal();
+        bindEarAutoPause();
     }
 
     private void bindKeepLocal(){
         if(keepLocalSwitch!=null)keepLocalSwitch.bind(HandoffService.keepLocalEnabled(activity,target),!target.isEmpty());
+    }
+
+    private void bindEarAutoPause(){
+        bindFallback();
+        if(earAutoPauseSwitch!=null)earAutoPauseSwitch.bind(HandoffService.earAutoPauseEnabled(activity,target),!target.isEmpty());
     }
 
     private void connectionPage(){
@@ -525,6 +554,45 @@ final class LinkPodsUi {
         });
         bleRow.addView(bleBatterySwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
         bleBatterySwitch.bind(actions.isBleBatteryEnabled(),true);
+        if (CompanionLink.profileOnly() || android.os.Build.VERSION.SDK_INT >= 37) {
+            LinearLayout linkRow=listRow(perms);
+            fallbackTitle=titled(linkRow,"免 Root 交接实验",CompanionLink.profileOnly() ? "自动交接下，控制通道未就绪时播放尝试连接，暂停后按下方时长自动让出耳机。" : "需系统关联。控制通道不可用时，播放可连接耳机，暂停后按下方时长自动断开蓝牙音频。",t.ink)[0];
+            linkRow.setOnClickListener(v->{ CompanionLink.toggle(activity,target); bindFallback(); });
+            divider(perms);
+            LinearLayout delayBox=column();
+            delayBox.setPadding(dp(20),dp(12),dp(20),dp(12));
+            LinearLayout delayHead=horizontal();
+            delayHead.addView(text("空闲自动让出延迟",16,t.ink),weight());
+            idleReleaseValue=strong("",15,t.accent);
+            delayHead.addView(idleReleaseValue);
+            delayBox.addView(delayHead);
+            LinearLayout delaySliderRow=horizontal();
+            TextView minLabel=text(CompanionLink.MIN_IDLE_RELEASE_SEC+"s",12,t.muted);
+            minLabel.setGravity(Gravity.CENTER);
+            delaySliderRow.addView(minLabel,new LinearLayout.LayoutParams(dp(26),dp(48)));
+            idleReleaseSlider=new PodControls.VolumeSlider(activity,t.dark,value->{
+                CompanionLink.setIdleReleaseSeconds(activity,value+CompanionLink.MIN_IDLE_RELEASE_SEC);
+                bindFallback();
+            });
+            delaySliderRow.addView(idleReleaseSlider,new LinearLayout.LayoutParams(0,dp(48),1));
+            TextView maxLabel=text(CompanionLink.MAX_IDLE_RELEASE_SEC+"s",12,t.muted);
+            maxLabel.setGravity(Gravity.CENTER);
+            delaySliderRow.addView(maxLabel,new LinearLayout.LayoutParams(dp(30),dp(48)));
+            delayBox.addView(delaySliderRow);
+            idleReleaseHint=text("",12,t.muted);
+            idleReleaseHint.setPadding(dp(2),dp(2),0,0);
+            delayBox.addView(idleReleaseHint);
+            perms.addView(delayBox,new LinearLayout.LayoutParams(-1,-2));
+            bindFallback();
+        }
+        LinearLayout earRow=listRow(perms);
+        titled(earRow,"入耳检测自动暂停/续播","自动交接下摘下暂停、60 秒内戴回续播；不自动播放手动暂停的媒体",t.ink);
+        earAutoPauseSwitch=new PodControls.GlassSwitch(activity,t.dark,"入耳检测自动暂停/续播",value->{
+            HandoffService.setEarAutoPause(activity,target,value==1);
+            bindEarAutoPause();
+        });
+        earRow.addView(earAutoPauseSwitch,new LinearLayout.LayoutParams(dp(64),dp(48)));
+        bindEarAutoPause();
 
         section("运行记录");
         LinearLayout logs=card();
@@ -536,7 +604,7 @@ final class LinkPodsUi {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(dp(12),dp(12),dp(12),dp(12));
         logs.addView(logOutput,lp);
 
-        TextView version=strong(VERSION_LABEL,12,t.muted);version.setGravity(Gravity.CENTER);version.setPadding(0,dp(10),0,dp(2));body.addView(version,new LinearLayout.LayoutParams(-1,-2));
+        TextView version=strong(versionLabel(),12,t.muted);version.setGravity(Gravity.CENTER);version.setPadding(0,dp(10),0,dp(2));body.addView(version,new LinearLayout.LayoutParams(-1,-2));
         TextView note=text("耳机控制与交接的设备验收仍在进行。",11,t.muted);note.setGravity(Gravity.CENTER);body.addView(note,new LinearLayout.LayoutParams(-1,-2));
     }
 
@@ -654,6 +722,7 @@ final class LinkPodsUi {
         if(state==null)state=EarbudSnapshot.empty(target,null);
         snapshot=state;sessionStatus=status;
         bindKeepLocal();
+        bindEarAutoPause();
         String name=actions.deviceName();
         if(sidebarDevice!=null)sidebarDevice.setText(name);
         if(heroName!=null)heroName.setText(name);

@@ -9,6 +9,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'local/airpods/handoffprobe/'
 STUBS = {
+    PACKAGE + 'CompanionLink.java': '''package local.airpods.handoffprobe;
+class CompanionLink {
+ static boolean profileOnly(){return true;}
+ static boolean optIn; static boolean enabled(android.content.Context c,String mac){return optIn;}
+ static long idleDelayMs=5000L; static long idleReleaseDelayMs(android.content.Context c){return idleDelayMs;}
+ static String submit(android.content.Context c,android.bluetooth.BluetoothDevice d,boolean connect){return "disabled";}
+}''',
     'android/Manifest.java': '''package android;
 public class Manifest { public static class permission {
  public static final String BLUETOOTH_CONNECT="android.permission.BLUETOOTH_CONNECT";
@@ -226,7 +233,7 @@ public class PlaybackState {public static final int STATE_PAUSED=2,STATE_PLAYING
     'android/media/session/MediaController.java': '''package android.media.session;
 import java.util.*;
 public class MediaController {
- public final Set<Callback> callbacks=new HashSet<>(); public int registered,unregistered,paused;
+ public final Set<Callback> callbacks=new HashSet<>(); public int registered,unregistered,paused,played;
  private int playbackState=3;
  private String pkg="host.player";
  private final MediaSession.Token token=new MediaSession.Token();
@@ -245,6 +252,7 @@ public class MediaController {
   private final MediaController owner;
   TransportControls(MediaController o){owner=o;}
   public void pause(){owner.paused++;}
+  public void play(){owner.played++;}
  }
 }''',
     'android/media/session/MediaSessionManager.java': '''package android.media.session;
@@ -272,8 +280,10 @@ public class AudioManager {
  public List<AudioPlaybackConfiguration> playbacks=Collections.emptyList();
  public List<AudioDeviceInfo> attributesDevices=Collections.emptyList();
  public int mode=MODE_NORMAL,deviceCallbacks,playbackCallbacks,modeListeners,commListeners;
+ public boolean musicActive=true;
  public AudioDeviceInfo[] getDevices(int f){return outputs;}
  public int getMode(){return mode;}
+ public boolean isMusicActive(){return musicActive;}
  public AudioDeviceInfo getCommunicationDevice(){return communicationDevice;}
  public List<AudioPlaybackConfiguration> getActivePlaybackConfigurations(){return playbacks;}
  public List<AudioDeviceInfo> getAudioDevicesForAttributes(AudioAttributes a){return attributesDevices;}
@@ -331,6 +341,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 public class Handler {
+ public boolean hasCallbacks(Runnable r){return false;}
  private static class Scheduled {
   final Runnable runnable;
   final long dueAt;
@@ -991,6 +1002,8 @@ public class HandoffLifecycleTest {
    case "bridge-auto-handoff":bridgeLifecycle("AUTO_HANDOFF");break;
    case "audio-snapshot":audioSnapshotObservation();break;
    case "session-lifecycle":sessionLifecycleStability();break;
+   case "rootless":rootless();break;
+   case "rootless-loop":rootlessLoop();break;
    case "target-output-gate":speakerRouteSkipsHandoffAndManualTakeWorks();break;
    case "auto-start-and-notification":autoStartAndNotificationActions();break;
    case "notification-routing":notificationRouting();break;
@@ -1017,9 +1030,114 @@ public class HandoffLifecycleTest {
    case "remote-release-access-lost":remoteReleaseRequiresKnownIdle();break;
    case "yielded-truth-and-disconnect-failure":yieldedTruthAndDisconnectFailure();break;
    case "unknown-local-identity-audio-source":unknownLocalIdentitySkipsPeerLearning();break;
+   case "ear-detection-pause-resume":earDetectionPauseAndResume();break;
    default:throw new AssertionError("unknown scenario");
   }
   System.out.println("PASS: service lifecycle "+args[0]);
+ }
+ static void rootlessLoop()throws Exception{
+  CompanionLink.optIn=true;
+  HandoffFixture f=new HandoffFixture();
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(Collections.singletonList(player));
+  for(int i=0;i<100;i++){
+   android.os.SystemClock.now += 3000;
+   playback(player,3);
+   playback(player,3);
+   f.handler.advanceBy(150);
+   expect(f.connects==i+1,"one connect per edge "+i);
+   android.os.SystemClock.now += 500;
+   f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+   enableTargetOutputRoute(f.service);
+   if(i%2==0){
+    playback(player,2);
+    f.handler.advanceBy(4000);
+    playback(player,3);
+    f.handler.advanceBy(2000);
+    expect(f.disconnects==i,"no stale idle action "+i);
+   }
+   playback(player,2);
+   f.handler.advanceBy(5100);
+   expect(f.disconnects==i+1,"single idle release "+i);
+   f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+   playback(player,3);
+   f.handler.advanceBy(150);
+   expect(f.connects==i+1,"no cooldown bounce "+i);
+   playback(player,2);
+   f.handler.advanceBy(3000);
+  }
+  f.service.onDestroy();
+ }
+ static void rootless()throws Exception{
+  CompanionLink.optIn=true;
+  HandoffFixture f=new HandoffFixture();
+  final int[] headsetDisconnects={0};
+  BluetoothProfile headset=new BluetoothProfile(){
+   @Override public int getConnectionState(BluetoothDevice d){return BluetoothProfile.STATE_CONNECTED;}
+   public boolean disconnect(BluetoothDevice d){headsetDisconnects[0]++;return true;}
+  };
+  f.adapter.lastHeadsetListener.onServiceConnected(BluetoothProfile.HEADSET,headset);
+  MediaController player=new MediaController(PlaybackState.STATE_PAUSED);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(Collections.singletonList(player));
+  AudioManager audio=(AudioManager)get(f.service,"audio");
+  // Silent/ghost MediaSession state=3 must not hijack A2DP.
+  audio.musicActive=false;
+  playback(player,PlaybackState.STATE_PLAYING);
+  f.handler.advanceBy(500);
+  expect(f.connects==0,"silent ghost session must not trigger rootless connect");
+  // Transient <150ms play burst must not hijack A2DP.
+  audio.musicActive=true;
+  playback(player,PlaybackState.STATE_PAUSED);
+  playback(player,PlaybackState.STATE_PLAYING);
+  f.handler.advanceBy(80);
+  playback(player,PlaybackState.STATE_PAUSED);
+  f.handler.advanceBy(200);
+  expect(f.connects==0,"transient play burst must not trigger rootless connect");
+  // Real sustained playback triggers exactly one connect after 150ms debounce.
+  playback(player,PlaybackState.STATE_PLAYING);
+  f.handler.advanceBy(149);
+  expect(f.connects==0,"debounce waits 150ms");
+  f.handler.advanceBy(1);
+  expect(f.connects==1,"one connect without AAP");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  enableTargetOutputRoute(f.service);
+  playback(player,2);
+  f.handler.advanceBy(4999);
+  expect(f.disconnects==0 && headsetDisconnects[0]==0,"no early release");
+  playback(player,3);
+  f.handler.advanceBy(1000);
+  expect(f.disconnects==0 && headsetDisconnects[0]==0,"resume cancels idle release");
+  playback(player,2);
+  audio.mode=AudioManager.MODE_IN_COMMUNICATION;
+  f.listener.onAudioModeChanged(audio.mode);
+  f.handler.advanceBy(6000);
+  expect(f.disconnects==0 && headsetDisconnects[0]==0,"protect call");
+  audio.mode=AudioManager.MODE_NORMAL;
+  f.listener.onAudioModeChanged(audio.mode);
+  f.handler.advanceBy(4999);
+  expect(f.disconnects==0 && headsetDisconnects[0]==0,"post-call grace");
+  f.handler.advanceBy(1);
+  expect(f.disconnects==1,"release acquired profile");
+  expect(headsetDisconnects[0]==1,"idle release also disconnects auto-attached HFP");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  expect(HandoffService.manualHandoff(TARGET),"manual request overrides cooldown");
+  expect(f.connects==2,"exactly one explicit connect");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  f.handler.advanceBy(10000);
+  expect(f.disconnects==1,"leave manual selection alone");
+  playback(player,3);
+  expect(HandoffService.manualYield(TARGET),"manual yield pauses active player and releases A2DP+HFP");
+  expect(player.paused==1 && f.disconnects==2 && headsetDisconnects[0]==2,"manual yield disconnects both profiles");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  // Once AAP channel becomes ready (Route B), rootless fallback stays dormant.
+  f.probe.listener.ready();
+  f.handler.advanceBy(3000);
+  playback(player,2);
+  playback(player,3);
+  expect(f.connects==2,"AAP ready path suppresses rootless fallback");
+  f.service.onDestroy();
  }
  static void speakerRouteSkipsHandoffAndManualTakeWorks()throws Exception{
   AapProbe.failStart=false;AapProbe.created.clear();
@@ -1183,13 +1301,14 @@ public class HandoffLifecycleTest {
   boolean disconnectResult=true;
   RuntimeException disconnectError=null;
   HandoffFixture()throws Exception{
+   if(CompanionLink.optIn)state=STATE_DISCONNECTED;
    service=service(manager);
    service.onCreate();
    adapter=((BluetoothManager)service.getSystemService(BluetoothManager.class)).adapter;
    adapter.lastA2dpListener.onServiceConnected(A2DP,this);
    service.onStartCommand(start,0,1);
    probe=AapProbe.created.get(0);
-   probe.listener.ready();
+   if(!CompanionLink.optIn)probe.listener.ready();
    handler=(Handler)get(service,"handler");
    listener=(SamsungAudioMonitor.Listener)get(service,"audioMonitorListener");
   }
@@ -1894,6 +2013,30 @@ public class HandoffLifecycleTest {
   expect("".equals(get(svc,"peerMac")),"unknown local identity leaves peerMac unlearned");
   svc.onDestroy();
  }
+ static void earDetectionPauseAndResume()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  MediaController player=new MediaController(PlaybackState.STATE_PLAYING);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  byte[] inEar={4,0,4,0,6,0,0,0};
+  byte[] outEar={4,0,4,0,6,0,1,0};
+  // Disabled by default: ear removal must not pause playback.
+  f.probe.listener.packet(inEar);
+  f.probe.listener.packet(outEar);
+  expect(player.paused==0,"ear detection disabled by default must not pause");
+  // Enable opt-in toggle and establish in-ear baseline.
+  HandoffService.setEarAutoPause(f.service,TARGET,true);
+  f.probe.listener.packet(inEar);
+  f.probe.listener.packet(outEar);
+  expect(player.paused==1,"removing earbud pauses active playback when enabled");
+  // Simulate paused playback state, then re-insert within threshold.
+  player.setPlaybackState(2);
+  for(MediaController.Callback cb:player.callbacks)cb.onPlaybackStateChanged(new PlaybackState(2));
+  f.probe.listener.packet(inEar);
+  expect(player.played==1,"re-inserting earbud within threshold resumes ear-paused player");
+  f.service.onDestroy();
+ }
 }''',
 }
 
@@ -1928,6 +2071,12 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_session_lifecycle_no_duplicate_connections_and_clean_stop(self):
         self.run_scenario('session-lifecycle')
+
+    def test_rootless_service_loop(self):
+        self.run_scenario('rootless-loop')
+
+    def test_rootless(self):
+        self.run_scenario('rootless')
 
     def test_speaker_route_skips_handoff_and_manual_take_works(self):
         self.run_scenario('target-output-gate')
@@ -2007,6 +2156,9 @@ class HandoffLifecycleTests(unittest.TestCase):
     def test_unknown_local_identity_skips_peer_learning(self):
         self.run_scenario('unknown-local-identity-audio-source')
 
+    def test_ear_detection_pause_and_resume(self):
+        self.run_scenario('ear-detection-pause-resume')
+
     def run_scenario(self, scenario):
         jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None
         javac = shutil.which('javac', path=str(jdk) if jdk else None)
@@ -2022,12 +2174,12 @@ class HandoffLifecycleTests(unittest.TestCase):
                 target.write_text(content, encoding='utf-8')
                 files.append(str(target))
             package = ROOT / 'apps/android/src' / PACKAGE
-            names = ('HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode', 'SessionStatus',
+            names = ('RootlessPolicy', 'HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode', 'SessionStatus',
                      'StatusSummary', 'StatusSummaryPolicy', 'AutoStartPolicy', 'BluetoothAutoStartReceiver', 'NotificationActionReceiver',
                      'SamsungAudioMonitor', 'SamsungAudioSnapshot', 'SamsungAudioPolicy',
                      'RoutingPolicy', 'AudioLinkPolicy', 'PeerRoutingPolicy', 'DeviceConfig',
                      'ConnectionPolicy', 'RoutingPackets', 'AapPackets', 'SmartRouting',
-                     'EarbudCommands', 'EarbudSnapshot', 'AirPodsModels', 'AirPodsInformation',
+                     'EarbudCommands', 'EarbudSnapshot', 'EarDetectionPolicy', 'AirPodsModels', 'AirPodsInformation',
                      'BackendPolicy')
             files += [str(package / (name + '.java')) for name in names]
             compiled = subprocess.run([javac, '-encoding', 'UTF-8', '-d', str(output), *files],

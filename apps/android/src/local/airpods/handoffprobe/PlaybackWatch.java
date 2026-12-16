@@ -159,6 +159,20 @@ final class PlaybackWatch {
         }
     }
 
+    void resumePlayers(Set<String> playerIds) {
+        if (playerIds == null || playerIds.isEmpty()) return;
+        for (Map.Entry<MediaSession.Token, TrackedPlayer> entry : new ArrayList<>(players.entrySet())) {
+            if (!playerIds.contains(entry.getKey().toString())) continue;
+            MediaController player = entry.getValue().controller;
+            try {
+                player.getTransportControls().play();
+                logger.write("RESUME ear-detection-media package=" + player.getPackageName());
+            } catch (RuntimeException error) {
+                logger.write("RESUME failed package=" + player.getPackageName() + " error=" + error);
+            }
+        }
+    }
+
     private void pause(MediaController player) {
         try {
             player.getTransportControls().pause();

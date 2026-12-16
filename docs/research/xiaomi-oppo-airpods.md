@@ -101,8 +101,9 @@ AirPods 的协议解析与控制逻辑**不在 Linux 内核中**，而位于 And
 3. **`EarbudCommands` 补齐 `0x34` 允许“关闭降噪（Off）”模式协议帧**（`[已进入 v1.3 源码并过主机测试，待真机验证]`）
    - **已实现**：[EarbudCommands.java](../../apps/android/src/local/airpods/handoffprobe/EarbudCommands.java)、[AirPodsModels.java](../../apps/android/src/local/airpods/handoffprobe/AirPodsModels.java) 与 [ControlSession.java](../../apps/android/src/local/airpods/handoffprobe/ControlSession.java) 已支持 `OFF_LISTENING_MODE = 0x34`；请求切 `MODE_OFF` 且当前会话尚未观察到 `0x34=1` 时自动前置发送 `04 00 04 00 09 00 34 01 00 00 00`；主机测试见 `apps/android/tests/EarbudCommandsTest.java`。
 
-4. **入耳检测暂停/续播防误触与对话感知音量平滑思路（应用层实现）**（`[尚未实现]`）
-   - **可复用方案**：借鉴 OPPO `AirPodsMediaController` 的状态保护逻辑——若 LinkPods 未来作为可选开关提供入耳检测自动暂停/恢复，应记录 `mIPausedTheMedia`（只恢复由自身暂停的播放）并设置 `AUTO_PLAY_THRESHOLD`（摘下超时不再自动续播）；对话感知触发时可走应用层 `AudioManager` 渐降与恢复音量。须严格遵守 [SPEC.md](../../SPEC.md) 的模式隔离原则：`CONTROL_ONLY` 默认不得主动暂停媒体，该类能力仅作为显式可选开关提供。
+4. **入耳检测暂停/续播防误触与对话感知音量平滑思路（应用层实现）**（入耳检测暂停/续播 `[已进入 v1.3 源码并过主机测试，待真机验证]`；对话感知应用层音量平滑 `[尚未实现]`）
+   - **已实现**：新增 [EarDetectionPolicy.java](../../apps/android/src/local/airpods/handoffprobe/EarDetectionPolicy.java)（解析 AACP `0x06` 报告、单耳在盒另一耳佩戴保持播放、记录自身暂停来源 + 60 秒续播阈值、首次基线不误触发），并经 [PlaybackWatch.java](../../apps/android/src/local/airpods/handoffprobe/PlaybackWatch.java)、[HandoffService.java](../../apps/android/src/local/airpods/handoffprobe/HandoffService.java) 与 [LinkPodsUi.java](../../apps/android/src/local/airpods/handoffprobe/LinkPodsUi.java) 按耳机提供默认关闭的可选开关（仅在 `AUTO_HANDOFF`、非通话、未让出且目标输出确认为当前耳机时生效，`CONTROL_ONLY` 永不主动暂停）；主机测试见 `apps/android/tests/EarDetectionPolicyTest.java` 与 `tools/tests/test_handoff_service.py`。
+   - **待评估项**：对话感知（`CA_LEVEL_SPEAKING_START` / `STOP`）应用层 `AudioManager` 音量平滑压低与恢复仍待后续按需评估。
 
 5. **型号码参考补全、自动建链轻微延迟与 OEM 通道冲突诊断**（建链延迟与 OEM 通道占用诊断 `[已进入 v1.3 源码并过主机测试，待真机验证]`；AirPods Max 型号码纳入 `[尚未实现]`）
    - **已实现**：[HandoffService.java](../../apps/android/src/local/airpods/handoffprobe/HandoffService.java) / [ControlSession.java](../../apps/android/src/local/airpods/handoffprobe/ControlSession.java) / [AapProbe.java](../../apps/android/src/local/airpods/handoffprobe/AapProbe.java) 已对蓝牙事件自动启动的直连会话增加 800 ms 退避；[ConnectionPolicy.java](../../apps/android/src/local/airpods/handoffprobe/ConnectionPolicy.java) 已在重试后仍无握手回应或连接失败时明确提示可能是系统自带耳机服务占用了控制通道（主机测试见 `ConnectionPolicyTest.java`）。

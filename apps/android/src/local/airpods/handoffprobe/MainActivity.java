@@ -278,6 +278,15 @@ public class MainActivity extends Activity {
             case MANUAL_HANDOFF:
                 requestManualHandoff();
                 break;
+            case MANUAL_YIELD:
+                if (selected() != null) {
+                    boolean yielded = HandoffService.manualYield(selected().getAddress());
+                    android.widget.Toast.makeText(MainActivity.this,
+                            yielded ? "已暂停本机并让出耳机" : "当前无法让出音频", android.widget.Toast.LENGTH_SHORT).show();
+                    refreshStatus();
+                    refreshControls();
+                }
+                break;
             case OPEN_APP:
                 if (ui != null) ui.show(LinkPodsUi.CONNECTION);
                 break;

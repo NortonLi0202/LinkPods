@@ -9,6 +9,17 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'local/airpods/handoffprobe/'
 STUBS = {
+    PACKAGE + 'CompanionLink.java': '''package local.airpods.handoffprobe;
+class CompanionLink {
+ static final int MIN_IDLE_RELEASE_SEC=1,MAX_IDLE_RELEASE_SEC=15,DEFAULT_IDLE_RELEASE_SEC=5;
+ static boolean profileOnly(){return true;}
+ static boolean enabled(android.content.Context c,String mac){return false;}
+ static int idleReleaseSeconds(android.content.Context c){return DEFAULT_IDLE_RELEASE_SEC;}
+ static void setIdleReleaseSeconds(android.content.Context c,int s){}
+ static long idleReleaseDelayMs(android.content.Context c){return DEFAULT_IDLE_RELEASE_SEC*1000L;}
+ static String submit(android.content.Context c,android.bluetooth.BluetoothDevice d,boolean connect){return "disabled";}
+}''',
+
     'android/Manifest.java': '''package android;
 public class Manifest { public static class permission {
  public static final String BLUETOOTH_CONNECT="android.permission.BLUETOOTH_CONNECT";
@@ -36,6 +47,7 @@ public class Build {
     'android/os/IBinder.java': 'package android.os; public interface IBinder {}',
     'android/os/Handler.java': '''package android.os;
 public class Handler {
+ public boolean hasCallbacks(Runnable r){return false;}
  public Handler(Looper l){}
  public boolean post(Runnable r){r.run();return true;}
  public boolean postDelayed(Runnable r,long d){return true;}
@@ -283,7 +295,7 @@ public interface BluetoothProfile {
     'android/bluetooth/BluetoothHeadset.java': 'package android.bluetooth; public class BluetoothHeadset {public static final String ACTION_CONNECTION_STATE_CHANGED="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED",ACTION_AUDIO_STATE_CHANGED="android.bluetooth.headset.profile.action.AUDIO_STATE_CHANGED";}',
     'android/media/session/MediaSession.java': 'package android.media.session; public class MediaSession {public static class Token {}}',
     'android/media/session/PlaybackState.java': 'package android.media.session; public class PlaybackState {public static final int STATE_PLAYING=3,STATE_BUFFERING=6,STATE_CONNECTING=8;private final int s;public PlaybackState(int s){this.s=s;}public int getState(){return s;}public long getLastPositionUpdateTime(){return 0L;}}',
-    'android/media/session/MediaController.java': 'package android.media.session; public class MediaController {public String getPackageName(){return "p";}public MediaSession.Token getSessionToken(){return new MediaSession.Token();}public PlaybackState getPlaybackState(){return new PlaybackState(0);}public void registerCallback(Callback c,android.os.Handler h){}public void unregisterCallback(Callback c){}public TransportControls getTransportControls(){return new TransportControls();}public static class Callback{public void onPlaybackStateChanged(PlaybackState s){}}public static class TransportControls{public void pause(){}}}',
+    'android/media/session/MediaController.java': 'package android.media.session; public class MediaController {public String getPackageName(){return "p";}public MediaSession.Token getSessionToken(){return new MediaSession.Token();}public PlaybackState getPlaybackState(){return new PlaybackState(0);}public void registerCallback(Callback c,android.os.Handler h){}public void unregisterCallback(Callback c){}public TransportControls getTransportControls(){return new TransportControls();}public static class Callback{public void onPlaybackStateChanged(PlaybackState s){}}public static class TransportControls{public void pause(){}public void play(){}}}',
     'android/media/session/MediaSessionManager.java': 'package android.media.session; import java.util.*; public class MediaSessionManager {public List<MediaController> getActiveSessions(android.content.ComponentName c){return Collections.emptyList();}public void addOnActiveSessionsChangedListener(OnActiveSessionsChangedListener l,android.content.ComponentName c,android.os.Handler h){}public void removeOnActiveSessionsChangedListener(OnActiveSessionsChangedListener l){}public interface OnActiveSessionsChangedListener{void onActiveSessionsChanged(List<MediaController> l);}}',
     'android/media/AudioManager.java': '''package android.media;
 import java.util.*;
@@ -294,6 +306,7 @@ public class AudioManager {
  public static abstract class AudioPlaybackCallback{public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> c){}}
  public AudioDeviceInfo[] getDevices(int f){return new AudioDeviceInfo[0];}
  public int getMode(){return MODE_NORMAL;}
+ public boolean isMusicActive(){return true;}
  public AudioDeviceInfo getCommunicationDevice(){return null;}
  public List<AudioPlaybackConfiguration> getActivePlaybackConfigurations(){return Collections.emptyList();}
  public List<AudioDeviceInfo> getAudioDevicesForAttributes(AudioAttributes a){return Collections.emptyList();}
@@ -650,13 +663,13 @@ class MainActivityBridgeTests(unittest.TestCase):
                 target.write_text(content, encoding='utf-8')
                 files.append(str(target))
             package = ROOT / 'apps/android/src' / PACKAGE
-            names = ('MainActivity', 'HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode',
+            names = ('RootlessPolicy', 'MainActivity', 'HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode',
                      'SessionStatus', 'StatusSummary', 'StatusSummaryPolicy', 'AutoStartPolicy', 'BluetoothAutoStartReceiver', 'NotificationActionReceiver',
                      'SamsungAudioMonitor', 'SamsungAudioSnapshot',
                      'SamsungAudioPolicy', 'RoutingPolicy', 'AudioLinkPolicy',
                      'PeerRoutingPolicy', 'DeviceConfig', 'ConnectionPolicy', 'RequestGate',
                      'RootAccess', 'RoutingPackets', 'AapPackets', 'SmartRouting',
-                     'EarbudCommands', 'EarbudSnapshot', 'AirPodsModels',
+                     'EarbudCommands', 'EarbudSnapshot', 'EarDetectionPolicy', 'AirPodsModels',
                      'AirPodsInformation', 'BackendPolicy', 'BleBatteryParser', 'BleBatteryPolicy')
             files += [str(package / (name + '.java')) for name in names]
             compiled = subprocess.run([javac, '-encoding', 'UTF-8', '-d', str(output), *files],

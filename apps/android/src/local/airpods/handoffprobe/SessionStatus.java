@@ -11,6 +11,7 @@ public final class SessionStatus {
     public final String handoffNotice;
     public final boolean audioYielded;
     public final boolean audioYieldPending;
+    public final boolean fallbackEnabled;
 
     public SessionStatus(String targetAddress, SessionMode mode, boolean serviceRunning, boolean channelReady, String controlDescription, String handoffDescription) {
         this(targetAddress, mode, serviceRunning, channelReady, controlDescription, handoffDescription, "", false, false);
@@ -25,6 +26,14 @@ public final class SessionStatus {
     }
 
     public SessionStatus(String targetAddress, SessionMode mode, boolean serviceRunning, boolean channelReady, String controlDescription, String handoffDescription, String handoffNotice, boolean audioYielded, boolean audioYieldPending) {
+        this(targetAddress, mode, serviceRunning, channelReady, controlDescription, handoffDescription,
+                handoffNotice, audioYielded, audioYieldPending, false);
+    }
+
+    public SessionStatus(String targetAddress, SessionMode mode, boolean serviceRunning, boolean channelReady,
+            String controlDescription, String handoffDescription, String handoffNotice,
+            boolean audioYielded, boolean audioYieldPending, boolean fallbackEnabled) {
+        this.fallbackEnabled = fallbackEnabled;
         this.targetAddress = targetAddress == null ? "" : targetAddress;
         this.mode = mode;
         this.serviceRunning = serviceRunning;

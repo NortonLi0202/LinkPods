@@ -146,6 +146,13 @@ public final class StatusSummaryPolicyTest {
     }
 
     public static void main(String[] args) {
+        SessionStatus fallback = new SessionStatus(TARGET, SessionMode.AUTO_HANDOFF, true, false,
+                "unavailable", "", "", false, false, true);
+        if (StatusSummaryPolicy.evaluate(true, false, true, fallback, null, null, true).primaryAction
+                != StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS) throw new AssertionError("listener permission");
+        if (StatusSummaryPolicy.evaluate(true, true, true, fallback, null, null, true).level
+                != StatusSummary.Level.ATTENTION) throw new AssertionError("fallback before bridge");
+
         testUnavailablePriorityAndBridgeFallback();
         testAttentionAndControlOnlyNormalBoundary();
         testNotificationTelemetryAndActionSlots();
