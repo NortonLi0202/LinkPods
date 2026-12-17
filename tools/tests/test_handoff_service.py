@@ -16,6 +16,10 @@ class CompanionLink {
  static long idleDelayMs=5000L; static long idleReleaseDelayMs(android.content.Context c){return idleDelayMs;}
  static String submit(android.content.Context c,android.bluetooth.BluetoothDevice d,boolean connect){return "disabled";}
 }''',
+    PACKAGE + 'LinkPodsWidgetProvider.java': '''package local.airpods.handoffprobe;
+public final class LinkPodsWidgetProvider {
+ public static void requestUpdate(android.content.Context c){}
+}''',
     'android/Manifest.java': '''package android;
 public class Manifest { public static class permission {
  public static final String BLUETOOTH_CONNECT="android.permission.BLUETOOTH_CONNECT";
@@ -2175,7 +2179,7 @@ class HandoffLifecycleTests(unittest.TestCase):
                 files.append(str(target))
             package = ROOT / 'apps/android/src' / PACKAGE
             names = ('RootlessPolicy', 'HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode', 'SessionStatus',
-                     'StatusSummary', 'StatusSummaryPolicy', 'AutoStartPolicy', 'BluetoothAutoStartReceiver', 'NotificationActionReceiver',
+                     'StatusSummary', 'StatusSummaryPolicy', 'AutoStartPolicy', 'BluetoothAutoStartReceiver', 'NotificationActionReceiver', 'ShortcutActionPolicy', 'WidgetStatePolicy',
                      'SamsungAudioMonitor', 'SamsungAudioSnapshot', 'SamsungAudioPolicy',
                      'RoutingPolicy', 'AudioLinkPolicy', 'PeerRoutingPolicy', 'DeviceConfig',
                      'ConnectionPolicy', 'RoutingPackets', 'AapPackets', 'SmartRouting',

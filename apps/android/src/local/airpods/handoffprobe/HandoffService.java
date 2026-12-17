@@ -418,14 +418,16 @@ public final class HandoffService extends Service {
             String result = service.submitFallback(true);
             service.log("ROOTLESS manual=" + result);
             if (!"submitted".equals(result)) return false;
-            // A manual choice must not inherit the auto-release timer.
+            // A manual choice must not inherit the auto-release timer or yield cooldown.
             service.handler.removeCallbacks(service.idleRelease);
             service.handler.removeCallbacks(service.pendingFallbackConnect);
+            service.cancelYieldCooldown();
             service.fallback.reset();
             service.policy.clearPendingTake();
             return true;
         }
         service.cancelPendingHandoffCheck();
+        service.cancelYieldCooldown();
         service.setHandoffNotice("");
         service.take("manual");
         return true;
@@ -440,11 +442,16 @@ public final class HandoffService extends Service {
                 != SamsungAudioSnapshot.ConnectionState.CONNECTED) return false;
         service.handler.removeCallbacks(service.idleRelease);
         service.handler.removeCallbacks(service.pendingFallbackConnect);
+        long now = SystemClock.elapsedRealtime();
+        service.yieldCooldownUntil = now + YIELD_COOLDOWN_MS;
         if (service.playbackWatch != null) service.playbackWatch.pauseActive(service.yieldedPlayers);
         String result = service.submitFallback(false);
         service.log("ROOTLESS manual-yield=" + result);
-        if (!"submitted".equals(result)) return false;
-        service.fallback.reset();
+        if (!"submitted".equals(result)) {
+            service.cancelYieldCooldown();
+            return false;
+        }
+        service.fallback.profile(now, false);
         service.policy.clearPendingTake();
         service.updateForegroundNotification();
         return true;
@@ -541,6 +548,18 @@ public final class HandoffService extends Service {
         }
     }
 
+    public static WidgetStatePolicy.WidgetState currentWidgetState() {
+        HandoffService service = current;
+        if (service == null || service.stopped || service.deviceConfig == null) {
+            return WidgetStatePolicy.evaluate(null, null, null, false, "");
+        }
+        String targetAddress = service.deviceConfig.target;
+        SessionStatus status = sessionStatus(targetAddress);
+        EarbudSnapshot earbud = service.controlSession.snapshot(targetAddress);
+        SamsungAudioSnapshot audio = service.audioMonitor == null ? null : service.audioMonitor.snapshot(targetAddress);
+        return WidgetStatePolicy.evaluate(status, earbud, audio, service.keepLocal, service.pendingListeningModeLabel);
+    }
+
     public static void setListeningModeFromNotification(int mode) {
         HandoffService service = current;
         if (service != null && !service.stopped) {
@@ -548,14 +567,79 @@ public final class HandoffService extends Service {
         }
     }
 
-    private void applyListeningModeAction(int requestedListeningMode) {
-        if (deviceConfig == null || !controlSession.isReady() || requestedListeningMode < 0) return;
+    public static ShortcutActionPolicy.Result executeShortcutAction(ShortcutActionPolicy.Action action) {
+        if (action == null) return ShortcutActionPolicy.Result.failure("无效的快捷方式动作");
+        HandoffService service = current;
+        if (service == null || service.stopped || service.deviceConfig == null) {
+            return ShortcutActionPolicy.Result.failure("控制服务未运行，请先连接耳机");
+        }
+        String targetAddress = service.deviceConfig.target;
+        if (action.isListeningModeAction()) {
+            if (!service.controlSession.isReady()) {
+                return ShortcutActionPolicy.Result.failure("控制通道未就绪");
+            }
+            EarbudSnapshot earbud = service.controlSession.snapshot(targetAddress);
+            Integer requestedMode = action == ShortcutActionPolicy.Action.CYCLE_LISTENING_MODE
+                    ? ShortcutActionPolicy.nextListeningMode(earbud)
+                    : Integer.valueOf(action.listeningMode);
+            if (requestedMode == null || !earbud.supportsListeningMode(requestedMode)) {
+                String modeName = requestedMode == null ? "" : StatusSummaryPolicy.modeDisplayName(requestedMode);
+                return ShortcutActionPolicy.Result.failure(modeName.isEmpty()
+                        ? "当前耳机暂不支持切换聆听模式"
+                        : "当前耳机暂不支持" + modeName + "模式");
+            }
+            String modeName = StatusSummaryPolicy.modeDisplayName(requestedMode);
+            Integer currentMode = earbud.value(EarbudCommands.LISTENING_MODE);
+            if (requestedMode.equals(currentMode) && !earbud.pending.contains(EarbudCommands.LISTENING_MODE)) {
+                return ShortcutActionPolicy.Result.success("当前已是" + modeName + "模式");
+            }
+            if (service.applyListeningModeAction(requestedMode)) {
+                return ShortcutActionPolicy.Result.success("已请求切换为" + modeName);
+            }
+            return ShortcutActionPolicy.Result.failure(
+                    earbud.pending.contains(EarbudCommands.LISTENING_MODE)
+                            ? "正在等待上一次模式确认，请稍后再试"
+                            : "未能发送聆听模式切换请求");
+        }
+        if (action == ShortcutActionPolicy.Action.MANUAL_HANDOFF) {
+            if (!service.mode.allowsRouting()) {
+                return ShortcutActionPolicy.Result.failure("自动交接未开启");
+            }
+            return manualHandoff(targetAddress)
+                    ? ShortcutActionPolicy.Result.success("已请求切到本机")
+                    : ShortcutActionPolicy.Result.failure("当前无法切到本机");
+        }
+        if (action == ShortcutActionPolicy.Action.MANUAL_YIELD) {
+            if (!service.mode.allowsRouting()) {
+                return ShortcutActionPolicy.Result.failure("自动交接未开启");
+            }
+            return manualYield(targetAddress)
+                    ? ShortcutActionPolicy.Result.success("已请求让出音频")
+                    : ShortcutActionPolicy.Result.failure("当前状态不支持手动让出");
+        }
+        if (action == ShortcutActionPolicy.Action.TOGGLE_KEEP_LOCAL) {
+            if (!service.mode.allowsRouting()) {
+                return ShortcutActionPolicy.Result.failure("自动交接未开启");
+            }
+            if (!service.controlSession.isReady()) {
+                return ShortcutActionPolicy.Result.failure("控制通道未就绪");
+            }
+            boolean next = !keepLocalEnabled(service, targetAddress);
+            setKeepLocal(service, targetAddress, next);
+            return ShortcutActionPolicy.Result.success(next ? "已开启保持在本机" : "已关闭保持在本机");
+        }
+        return ShortcutActionPolicy.Result.failure("无效的快捷方式动作");
+    }
+
+    private boolean applyListeningModeAction(int requestedListeningMode) {
+        if (deviceConfig == null || !controlSession.isReady() || requestedListeningMode < 0) return false;
         EarbudSnapshot earbud = controlSession.snapshot(deviceConfig.target);
-        if (!earbud.supportsListeningMode(requestedListeningMode)) return;
+        if (!earbud.supportsListeningMode(requestedListeningMode)) return false;
         String label = StatusSummaryPolicy.modeDisplayName(requestedListeningMode);
         String previousPending = pendingListeningModeLabel;
         pendingListeningModeLabel = label;
-        if (!controlSession.setSetting(deviceConfig.target, EarbudCommands.LISTENING_MODE, requestedListeningMode)) {
+        boolean accepted = controlSession.setSetting(deviceConfig.target, EarbudCommands.LISTENING_MODE, requestedListeningMode);
+        if (!accepted) {
             EarbudSnapshot refreshed = controlSession.snapshot(deviceConfig.target);
             pendingListeningModeLabel = refreshed.pending.contains(EarbudCommands.LISTENING_MODE) ? previousPending : "";
         } else {
@@ -567,6 +651,7 @@ public final class HandoffService extends Service {
             }, 5100L);
         }
         updateForegroundNotification();
+        return accepted;
     }
 
     private void syncPendingListeningMode() {
@@ -689,6 +774,7 @@ public final class HandoffService extends Service {
             builder.addAction(new Notification.Action.Builder(null, action.label, pi).build());
         }
         nm.notify(NOTIFICATION_ID, builder.build());
+        LinkPodsWidgetProvider.requestUpdate(this);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -1504,6 +1590,7 @@ public final class HandoffService extends Service {
         peerPolicy.reset();
         audioLink.reset();
         log("SERVICE stopped");
+        LinkPodsWidgetProvider.requestUpdate(this);
         super.onDestroy();
     }
     @Override public IBinder onBind(Intent intent) { return null; }

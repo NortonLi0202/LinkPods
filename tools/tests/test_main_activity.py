@@ -19,6 +19,10 @@ class CompanionLink {
  static long idleReleaseDelayMs(android.content.Context c){return DEFAULT_IDLE_RELEASE_SEC*1000L;}
  static String submit(android.content.Context c,android.bluetooth.BluetoothDevice d,boolean connect){return "disabled";}
 }''',
+    PACKAGE + 'LinkPodsWidgetProvider.java': '''package local.airpods.handoffprobe;
+public final class LinkPodsWidgetProvider {
+ public static void requestUpdate(android.content.Context c){}
+}''',
 
     'android/Manifest.java': '''package android;
 public class Manifest { public static class permission {
@@ -664,7 +668,7 @@ class MainActivityBridgeTests(unittest.TestCase):
                 files.append(str(target))
             package = ROOT / 'apps/android/src' / PACKAGE
             names = ('RootlessPolicy', 'MainActivity', 'HandoffService', 'PlaybackListener', 'PlaybackWatch', 'ControlSession', 'SessionMode',
-                     'SessionStatus', 'StatusSummary', 'StatusSummaryPolicy', 'AutoStartPolicy', 'BluetoothAutoStartReceiver', 'NotificationActionReceiver',
+                     'SessionStatus', 'StatusSummary', 'StatusSummaryPolicy', 'AutoStartPolicy', 'BluetoothAutoStartReceiver', 'NotificationActionReceiver', 'ShortcutActionPolicy', 'WidgetStatePolicy',
                      'SamsungAudioMonitor', 'SamsungAudioSnapshot',
                      'SamsungAudioPolicy', 'RoutingPolicy', 'AudioLinkPolicy',
                      'PeerRoutingPolicy', 'DeviceConfig', 'ConnectionPolicy', 'RequestGate',

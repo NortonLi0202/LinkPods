@@ -1,2 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><string name="app_name">LinkPods</string></resources>
+<resources>
+    <string name="app_name">LinkPods</string>
+    <string name="shortcut_picker_label">LinkPods 快捷操作</string>
+    <string name="shortcut_cycle_listening_short">切换降噪模式</string>
+    <string name="shortcut_cycle_listening_long">循环切换耳机聆听模式</string>
+    <string name="shortcut_mode_anc_short">降噪模式</string>
+    <string name="shortcut_mode_anc_long">切换为降噪模式</string>
+    <string name="shortcut_mode_transparency_short">通透模式</string>
+    <string name="shortcut_mode_transparency_long">切换为通透模式</string>
+    <string name="shortcut_manual_handoff_short">切到本机</string>
+    <string name="shortcut_manual_handoff_long">手动将耳机音频切到本机</string>
+    <string name="shortcut_manual_yield_short">让出音频</string>
+    <string name="shortcut_manual_yield_long">手动让出耳机音频给其他设备</string>
+    <string name="widget_label">LinkPods 快捷控制</string>
+    <string name="widget_description">查看耳机电量并一键切换降噪、切到本机或让出音频，不打断当前应用。</string>
+</resources>

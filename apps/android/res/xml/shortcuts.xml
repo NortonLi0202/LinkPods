@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="cycle_listening_mode"
+        android:enabled="true"
+        android:icon="@drawable/lp_noise_cancellation"
+        android:shortcutShortLabel="@string/shortcut_cycle_listening_short"
+        android:shortcutLongLabel="@string/shortcut_cycle_listening_long">
+        <intent
+            android:action="local.airpods.handoffprobe.action.RUN_SHORTCUT"
+            android:targetPackage="lp.pods"
+            android:targetClass="local.airpods.handoffprobe.ShortcutTrampolineActivity">
+            <extra android:name="shortcut_action" android:value="cycle_listening_mode" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="mode_anc"
+        android:enabled="true"
+        android:icon="@drawable/lp_noise_cancellation"
+        android:shortcutShortLabel="@string/shortcut_mode_anc_short"
+        android:shortcutLongLabel="@string/shortcut_mode_anc_long">
+        <intent
+            android:action="local.airpods.handoffprobe.action.RUN_SHORTCUT"
+            android:targetPackage="lp.pods"
+            android:targetClass="local.airpods.handoffprobe.ShortcutTrampolineActivity">
+            <extra android:name="shortcut_action" android:value="mode_anc" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="mode_transparency"
+        android:enabled="true"
+        android:icon="@drawable/lp_transparency"
+        android:shortcutShortLabel="@string/shortcut_mode_transparency_short"
+        android:shortcutLongLabel="@string/shortcut_mode_transparency_long">
+        <intent
+            android:action="local.airpods.handoffprobe.action.RUN_SHORTCUT"
+            android:targetPackage="lp.pods"
+            android:targetClass="local.airpods.handoffprobe.ShortcutTrampolineActivity">
+            <extra android:name="shortcut_action" android:value="mode_transparency" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="manual_handoff"
+        android:enabled="true"
+        android:icon="@drawable/lp_earbuds"
+        android:shortcutShortLabel="@string/shortcut_manual_handoff_short"
+        android:shortcutLongLabel="@string/shortcut_manual_handoff_long">
+        <intent
+            android:action="local.airpods.handoffprobe.action.RUN_SHORTCUT"
+            android:targetPackage="lp.pods"
+            android:targetClass="local.airpods.handoffprobe.ShortcutTrampolineActivity">
+            <extra android:name="shortcut_action" android:value="manual_handoff" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="manual_yield"
+        android:enabled="true"
+        android:icon="@drawable/lp_earbuds"
+        android:shortcutShortLabel="@string/shortcut_manual_yield_short"
+        android:shortcutLongLabel="@string/shortcut_manual_yield_long">
+        <intent
+            android:action="local.airpods.handoffprobe.action.RUN_SHORTCUT"
+            android:targetPackage="lp.pods"
+            android:targetClass="local.airpods.handoffprobe.ShortcutTrampolineActivity">
+            <extra android:name="shortcut_action" android:value="manual_yield" />
+        </intent>
+    </shortcut>
+</shortcuts>
