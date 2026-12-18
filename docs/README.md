@@ -31,6 +31,7 @@
 
 ## 设计方案与实施计划（过程文档）
 
+- [Halo UI 改版设计规格与交互原型](design/ui-redesign/spec.md)
 - [多代 AirPods 设计方案](superpowers/specs/2026-11-17-multi-generation-airpods-design.md)
 - [多代 AirPods 实施计划](superpowers/plans/2026-11-17-multi-generation-airpods.md)
 - [v1.1 发布实施计划](superpowers/plans/2026-11-17-release-v1.1.md)

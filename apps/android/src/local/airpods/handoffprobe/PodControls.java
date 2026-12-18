@@ -1,14 +1,13 @@
 package local.airpods.handoffprobe;
 
+import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
@@ -17,24 +16,15 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import android.view.animation.PathInterpolator;
 
-/** Native, dependency-free controls. State binding never calls a change listener. */
+/** Native Halo controls (GlassSwitch, NoiseSelector, VolumeSlider). State binding never calls a change listener. */
 final class PodControls {
     interface Change { void changed(int value); }
-
-    private static int blendColor(int from, int to, float ratio) {
-        float t = Math.max(0f, Math.min(1f, ratio));
-        int a = Math.round(Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * t);
-        int r = Math.round(Color.red(from) + (Color.red(to) - Color.red(from)) * t);
-        int g = Math.round(Color.green(from) + (Color.green(to) - Color.green(from)) * t);
-        int b = Math.round(Color.blue(from) + (Color.blue(to) - Color.blue(from)) * t);
-        return Color.argb(a, r, g, b);
-    }
 
     abstract static class Control extends View {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final RectF rect = new RectF();
+        final UiTheme t;
         final boolean dark;
         final int ink, mutedInk, track, thumb, thumbBorder, accent, switchOn, shadowColor;
         final float density;
@@ -45,17 +35,17 @@ final class PodControls {
 
         Control(Context context, boolean dark) {
             super(context);
+            t = UiTheme.of(context);
             this.dark = dark;
             density = getResources().getDisplayMetrics().density;
-            ink = dark ? 0xFFF5F5F7 : 0xFF141418;
-            mutedInk = dark ? 0xFF9A9AA6 : 0xFF6B6B76;
-            // Light track is a touch deeper so the off switch stays visible on white cards.
-            track = dark ? 0xFF2A2A31 : 0xFFE3E5EA;
-            thumb = dark ? 0xFF3A3A44 : Color.WHITE;
-            thumbBorder = dark ? 0x30FFFFFF : 0x16000000;
-            accent = dark ? 0xFF3B9EFF : 0xFF0381FE;
-            switchOn = dark ? 0xFF3B9EFF : 0xFF0381FE;
-            shadowColor = dark ? 0x44000000 : 0x22000000;
+            ink = t.ink;
+            mutedInk = t.muted;
+            track = t.surfaceSubtle;
+            thumb = t.thumb;
+            thumbBorder = t.thumbEdge;
+            accent = t.accent;
+            switchOn = t.accent;
+            shadowColor = dark ? 0x44000000 : 0x1E000000;
             setFocusable(true);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             setLayerType(View.LAYER_TYPE_SOFTWARE, null);
@@ -63,20 +53,20 @@ final class PodControls {
 
         float dp(float n) { return n * density; }
 
-        void pill(Canvas c, float l, float t, float r, float b, int color) {
+        void pill(Canvas c, float l, float top, float r, float b, int color) {
             paint.setColor(color);
             paint.setStyle(Paint.Style.FILL);
-            rect.set(l, t, r, b);
-            float radius = Math.min(r - l, b - t) / 2f;
+            rect.set(l, top, r, b);
+            float radius = Math.min(r - l, b - top) / 2f;
             c.drawRoundRect(rect, radius, radius, paint);
         }
 
-        void thumbSurface(Canvas c, float l, float t, float r, float b, int fillColor, int strokeColor, float strokeDp) {
+        void thumbSurface(Canvas c, float l, float top, float r, float b, int fillColor, int strokeColor, float strokeDp) {
             float w = (r - l) * pressScale;
-            float h = (b - t) * pressScale;
+            float h = (b - top) * pressScale;
             float cx = (l + r) / 2f;
-            float cy = (t + b) / 2f;
-            paint.setShadowLayer(dp(dragging ? 5f : 3f), 0, dp(1.5f), shadowColor);
+            float cy = (top + b) / 2f;
+            paint.setShadowLayer(dp(dragging ? 6f : 3.5f), 0f, dp(1.5f), shadowColor);
             pill(c, cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f, fillColor);
             paint.clearShadowLayer();
             if (strokeColor != 0) {
@@ -98,6 +88,10 @@ final class PodControls {
         }
 
         void animateTo(float target) {
+            animateTo(target, UiTheme.DUR_BASE, false);
+        }
+
+        void animateTo(float target, int durationMs, boolean spring) {
             if (animator != null) animator.cancel();
             if (!ValueAnimator.areAnimatorsEnabled() || !isLaidOut()) {
                 position = target;
@@ -107,8 +101,8 @@ final class PodControls {
             }
             float initialScale = pressScale;
             animator = ValueAnimator.ofFloat(position, target);
-            animator.setDuration(240);
-            animator.setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f));
+            animator.setDuration(durationMs);
+            animator.setInterpolator(spring ? UiTheme.EASE_SPRING : UiTheme.EASE_DECEL);
             animator.addUpdateListener(a -> {
                 position = (Float) a.getAnimatedValue();
                 pressScale = 1f + (initialScale - 1f) * (1f - a.getAnimatedFraction());
@@ -142,7 +136,7 @@ final class PodControls {
                 downX = e.getX();
                 downY = e.getY();
                 dragging = true;
-                pressScale = 1.06f;
+                pressScale = 1.04f;
                 setPressed(true);
                 invalidate();
                 return true;
@@ -190,34 +184,40 @@ final class PodControls {
         }
 
         void bind(Boolean value, boolean enabled) {
+            boolean changed = (checked != null && value != null && !checked.equals(value));
             checked = value;
             setEnabled(enabled);
-            setAlpha(enabled ? 1f : 0.42f);
+            setAlpha(enabled ? 1f : 0.40f);
             if (!enabled && dragging) cancelTouch();
-            setStateDescription(value == null ? "尚未读取" : value ? "已开启" : "已关闭");
-            bindPosition(observedPosition());
+            setStateDescription(value == null ? "未连接" : value ? "已开启" : "已关闭");
+            if (changed) {
+                animateTo(observedPosition(), UiTheme.DUR_BASE, true);
+            } else {
+                bindPosition(observedPosition());
+            }
         }
 
         @Override float observedPosition() { return Boolean.TRUE.equals(checked) ? 1f : 0f; }
 
         @Override protected void onMeasure(int ws, int hs) {
-            setMeasuredDimension(resolveSize((int) dp(64), ws), resolveSize((int) dp(48), hs));
+            setMeasuredDimension(resolveSize((int) dp(58), ws), resolveSize((int) dp(48), hs));
         }
 
         @Override protected void onDraw(Canvas c) {
-            float trackW = dp(54);
+            float trackW = dp(52);
             float trackH = dp(30);
             float left = (getWidth() - trackW) / 2f;
             float top = (getHeight() - trackH) / 2f;
             float clamped = Math.max(0f, Math.min(1f, position));
-            int trackColor = checked == null ? track : blendColor(track, switchOn, clamped);
+            int offTrack = t.ink3;
+            int trackColor = checked == null ? offTrack : UiTheme.blend(offTrack, switchOn, clamped);
             pill(c, left, top, left + trackW, top + trackH, trackColor);
             float knobH = dp(24);
-            float knobW = dragging ? dp(28) : knobH;
+            float knobW = dragging ? dp(29) : knobH;
             float travel = trackW - dp(6) - knobW;
             float x = left + dp(3) + travel * clamped;
             float y = top + dp(3);
-            thumbSurface(c, x, y, x + knobW, y + knobH, Color.WHITE, dark ? 0x22000000 : 0x12000000, 0.5f);
+            thumbSurface(c, x, y, x + knobW, y + knobH, Color.WHITE, dark ? 0x22000000 : 0x10000000, 0.5f);
             focusRing(c);
         }
 
@@ -228,9 +228,8 @@ final class PodControls {
                 tickHaptic();
                 listener.changed(value ? 1 : 0);
             }
-            // Confirmation remains the observed value. A pending label belongs to the row.
             position = releasePosition;
-            animateTo(observedPosition());
+            animateTo(observedPosition(), UiTheme.DUR_BASE, true);
             sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED);
         }
 
@@ -288,31 +287,34 @@ final class PodControls {
         private int[] values = {EarbudCommands.MODE_TRANSPARENCY, EarbudCommands.MODE_ANC};
         private String[] names = {"通透", "降噪"};
         private Integer observed;
+        private Integer pendingTarget;
         private boolean pending;
-        private final Drawable anc, transparency, adaptive;
+        private float pendingPulse;
+        private ValueAnimator pulseAnim;
 
         NoiseSelector(Context c, boolean dark, Change change) {
             super(c, dark);
             listener = change;
             setContentDescription("噪声控制");
-            anc = icon(c, "lp_noise_cancellation");
-            transparency = icon(c, "lp_transparency");
-            adaptive = icon(c, "lp_adaptive");
-        }
-
-        private Drawable icon(Context c, String name) {
-            int id = getResources().getIdentifier(name, "drawable", c.getPackageName());
-            Drawable d = id == 0 ? null : c.getDrawable(id);
-            if (d != null) d = d.mutate();
-            return d;
         }
 
         void resetCapabilities() {
             observed = null;
+            pendingTarget = null;
             pending = false;
+            stopPulse();
         }
 
-        void bind(Integer current, boolean enabled, boolean pending, boolean adaptiveSeen, boolean offSeen) {
+        void shake() {
+            if (!ValueAnimator.areAnimatorsEnabled()) return;
+            float d = dp(4f);
+            ObjectAnimator anim = ObjectAnimator.ofFloat(this, View.TRANSLATION_X, 0f, -d, d, -d * 0.75f, d * 0.5f, 0f);
+            anim.setDuration(320);
+            anim.setInterpolator(UiTheme.EASE_STANDARD);
+            anim.start();
+        }
+
+        void bind(Integer current, boolean enabled, boolean isPending, boolean adaptiveSeen, boolean offSeen) {
             int count = 2 + (adaptiveSeen ? 1 : 0) + (offSeen ? 1 : 0);
             int[] next = new int[count];
             String[] labels = new String[count];
@@ -321,76 +323,147 @@ final class PodControls {
             next[i] = EarbudCommands.MODE_TRANSPARENCY; labels[i++] = "通透";
             next[i] = EarbudCommands.MODE_ANC; labels[i++] = "降噪";
             if (adaptiveSeen) { next[i] = EarbudCommands.MODE_ADAPTIVE; labels[i] = "自适应"; }
+
+            boolean wasPending = pending;
+            Integer prevObserved = observed;
             values = next;
             names = labels;
             observed = current;
-            this.pending = pending;
+            pending = isPending;
+            if (!isPending) {
+                pendingTarget = null;
+            }
             setEnabled(enabled);
-            setAlpha(enabled ? 1f : (pending ? 0.72f : 0.45f));
+            setAlpha(enabled ? 1f : (isPending ? 0.88f : 0.48f));
             if (!enabled && dragging) cancelTouch();
-            int index = observedIndex();
+
+            int targetIdx = activeIndex();
             String label = EarbudUiPolicy.listeningModeLabel(current, values, names);
-            if (pending) label += "，请求等待耳机确认";
+            if (isPending) label += "，等待耳机确认";
             setStateDescription(label);
-            bindPosition(index >= 0 ? index : position);
+
+            if (targetIdx >= 0 && ((prevObserved != null && current != null && !prevObserved.equals(current)) || (wasPending && !isPending))) {
+                animateTo(targetIdx, UiTheme.DUR_EMPH, true);
+            } else if (targetIdx >= 0) {
+                bindPosition(targetIdx);
+            }
+            syncPulse();
             invalidate();
         }
 
-        private int observedIndex() {
+        private void syncPulse() {
+            if (pending && ValueAnimator.areAnimatorsEnabled() && isAttachedToWindow()) {
+                if (pulseAnim == null) {
+                    pulseAnim = ValueAnimator.ofFloat(0f, 1f);
+                    pulseAnim.setDuration(600);
+                    pulseAnim.setRepeatMode(ValueAnimator.REVERSE);
+                    pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
+                    pulseAnim.addUpdateListener(a -> {
+                        pendingPulse = (Float) a.getAnimatedValue();
+                        invalidate();
+                    });
+                    pulseAnim.start();
+                }
+            } else {
+                stopPulse();
+            }
+        }
+
+        private void stopPulse() {
+            if (pulseAnim != null) {
+                pulseAnim.cancel();
+                pulseAnim = null;
+            }
+            pendingPulse = 0f;
+        }
+
+        private int indexOfMode(Integer mode) {
+            if (mode == null) return -1;
             for (int i = 0; i < values.length; i++) {
-                if (observed != null && values[i] == observed) return i;
+                if (values[i] == mode) return i;
             }
             return -1;
         }
 
+        private int observedIndex() {
+            return indexOfMode(observed);
+        }
+
+        private int activeIndex() {
+            if (pending && pendingTarget != null) {
+                int idx = indexOfMode(pendingTarget);
+                if (idx >= 0) return idx;
+            }
+            return observedIndex();
+        }
+
         @Override float observedPosition() {
-            int index = observedIndex();
+            int index = activeIndex();
             return index >= 0 ? index : position;
         }
 
         @Override protected void onMeasure(int ws, int hs) {
-            setMeasuredDimension(resolveSize((int) dp(360), ws), resolveSize((int) dp(88), hs));
+            setMeasuredDimension(resolveSize((int) dp(360), ws), resolveSize((int) dp(76), hs));
+        }
+
+        private HaloIcons.Kind iconForMode(int mode) {
+            if (mode == EarbudCommands.MODE_ANC) return HaloIcons.Kind.ANC;
+            if (mode == EarbudCommands.MODE_TRANSPARENCY) return HaloIcons.Kind.TRANSPARENCY;
+            if (mode == EarbudCommands.MODE_ADAPTIVE) return HaloIcons.Kind.ADAPTIVE;
+            return HaloIcons.Kind.OFF;
+        }
+
+        private int activeIconColor(int mode) {
+            if (mode == EarbudCommands.MODE_ANC) return t.modeAnc;
+            if (mode == EarbudCommands.MODE_TRANSPARENCY) return t.modeTransparency;
+            if (mode == EarbudCommands.MODE_ADAPTIVE) return t.accent;
+            return t.ink;
         }
 
         @Override protected void onDraw(Canvas c) {
-            float capsuleH = dp(56);
             float width = getWidth();
-            float segment = width / values.length;
-            pill(c, 0, 0, width, capsuleH, track);
-            int activeIdx = observedIndex();
-            boolean hasThumb = (observed != null && activeIdx >= 0) || dragging;
+            float height = getHeight();
+            if (width <= 0f || height <= 0f) return;
+            float inset = dp(5f);
+            float innerW = Math.max(1f, width - inset * 2f);
+            float segment = innerW / values.length;
+
+            pill(c, 0f, 0f, width, height, track);
+
+            int activeIdx = activeIndex();
+            boolean hasThumb = (activeIdx >= 0) || dragging;
             float thumbPos = Math.max(0f, Math.min(values.length - 1, position));
             if (hasThumb) {
-                float x = thumbPos * segment;
+                float x = inset + thumbPos * segment;
                 int stroke = pending ? accent : thumbBorder;
-                float strokeW = pending ? 1.4f : 0.6f;
-                thumbSurface(c, x + dp(4), dp(4), x + segment - dp(4), capsuleH - dp(4), thumb, stroke, strokeW);
-            }
-            for (int i = 0; i < values.length; i++) {
-                float center = segment * (i + 0.5f);
-                boolean selected = hasThumb && Math.abs(thumbPos - i) < 0.5f;
-                int itemColor = selected ? accent : mutedInk;
-                int textColor = selected ? ink : mutedInk;
-                Drawable d = values[i] == EarbudCommands.MODE_ANC ? anc
-                        : values[i] == EarbudCommands.MODE_TRANSPARENCY ? transparency
-                        : values[i] == EarbudCommands.MODE_ADAPTIVE ? adaptive : null;
-                if (d != null) {
-                    d.setColorFilter(itemColor, PorterDuff.Mode.SRC_IN);
-                    d.setBounds((int) (center - dp(18)), (int) dp(10), (int) (center + dp(18)), (int) dp(46));
-                    d.draw(c);
-                } else {
-                    paint.setColor(itemColor);
+                float strokeW = pending ? 1.5f : 0.8f;
+                if (pending && pendingPulse > 0.01f) {
+                    paint.setColor(UiTheme.withAlpha(accent, Math.round(52f * pendingPulse)));
                     paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(dp(1.8f));
-                    c.drawCircle(center, dp(28), dp(10), paint);
-                    c.drawLine(center - dp(7), dp(35), center + dp(7), dp(21), paint);
+                    paint.setStrokeWidth(dp(4f * pendingPulse));
+                    rect.set(x, inset, x + segment, height - inset);
+                    float r = rect.height() / 2f;
+                    c.drawRoundRect(rect, r, r, paint);
                     paint.setStyle(Paint.Style.FILL);
                 }
+                thumbSurface(c, x, inset, x + segment, height - inset, thumb, stroke, strokeW);
+            }
+
+            for (int i = 0; i < values.length; i++) {
+                float center = inset + segment * (i + 0.5f);
+                boolean selected = hasThumb && Math.abs(thumbPos - i) < 0.5f;
+                int iconColor = selected ? activeIconColor(values[i]) : mutedInk;
+                int textColor = selected ? ink : mutedInk;
+                float iconSize = dp(selected ? 25f : 23f);
+
+                HaloIcons.drawIcon(c, iconForMode(values[i]), center, dp(28f), iconSize, iconColor, 1.85f);
+
                 paint.setColor(textColor);
+                paint.setStyle(Paint.Style.FILL);
                 paint.setTextAlign(Paint.Align.CENTER);
-                paint.setTextSize(dp(12));
-                paint.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-                c.drawText(names[i], center, dp(78), paint);
+                paint.setTextSize(dp(12f));
+                paint.setTypeface(selected ? t.font(650) : Typeface.DEFAULT);
+                c.drawText(names[i], center, dp(57f), paint);
             }
             paint.setTypeface(Typeface.DEFAULT);
             focusRing(c);
@@ -399,13 +472,15 @@ final class PodControls {
         private void submit(int index) {
             if (!isEnabled()) return;
             index = Math.max(0, Math.min(values.length - 1, index));
-            float releasePosition = position;
-            if (observed == null || values[index] != observed) {
+            int chosen = values[index];
+            if (observed == null || chosen != observed) {
+                pendingTarget = chosen;
                 tickHaptic();
-                listener.changed(values[index]);
+                animateTo(index, UiTheme.DUR_EMPH, true);
+                listener.changed(chosen);
+            } else {
+                animateTo(observedPosition(), UiTheme.DUR_BASE, true);
             }
-            position = releasePosition;
-            animateTo(observedPosition());
             sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_CLICKED);
         }
 
@@ -455,6 +530,16 @@ final class PodControls {
             }
             return super.performAccessibilityAction(action, args);
         }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            syncPulse();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            stopPulse();
+            super.onDetachedFromWindow();
+        }
     }
 
     static final class VolumeSlider extends Control {
@@ -463,7 +548,7 @@ final class PodControls {
         VolumeSlider(Context c, boolean dark, Change change) {
             super(c, dark);
             listener = change;
-            setContentDescription("此 Android 设备的媒体音量");
+            setContentDescription("媒体音量");
         }
 
         void bind(int value, int maximum, boolean enabled) {
@@ -491,8 +576,8 @@ final class PodControls {
             if (x > pad + halfTrack) {
                 pill(c, pad, y - halfTrack, x, y + halfTrack, accent);
             }
-            float knobR = dp(12);
-            thumbSurface(c, x - knobR, y - knobR, x + knobR, y + knobR, Color.WHITE, dark ? 0x24000000 : 0x1A000000, 0.7f);
+            float knobR = dp(13);
+            thumbSurface(c, x - knobR, y - knobR, x + knobR, y + knobR, Color.WHITE, dark ? 0x24000000 : 0x16000000, 0.7f);
             focusRing(c);
         }
 

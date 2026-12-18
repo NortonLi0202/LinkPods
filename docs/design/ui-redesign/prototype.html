@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LinkPods · Halo 设计稿（交互原型）</title>
+<!--
+  LinkPods UI 改版设计稿 · 代号 Halo
+  这是设计参考，不是生产代码。Android 端用原生 View 复现，所有数值以 spec.md / tokens.json 为准。
+  URL 参数：device=phone|tablet  theme=light|dark  state=<场景>  model=pro3|generic
+            page=home|earbud|settings|developer  sheet=status|picker  shot=1（只渲染设备，便于截图）  reduce=1（减弱动效）
+-->
+<style>
+:root{
+  --font: system-ui, "Segoe UI", "Roboto", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  /* motion tokens（与 tokens.json 一致） */
+  --e-standard: cubic-bezier(.2,0,0,1);
+  --e-decel: cubic-bezier(.05,.7,.1,1);
+  --e-accel: cubic-bezier(.3,0,.8,.15);
+  --e-spring: cubic-bezier(.34,1.56,.64,1);
+  --d-press: 100ms; --d-quick: 160ms; --d-base: 240ms; --d-emph: 360ms; --d-travel: 520ms; --d-slow: 420ms;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#D9DCE3;font-family:var(--font);color:#111}
+body.shot{background:transparent}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+
+/* ---------- 演示工具栏（不属于设计） ---------- */
+#toolbar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:10px 18px;background:#fff;border-bottom:1px solid #ccd;font-size:13px}
+#toolbar label{display:flex;gap:6px;align-items:center}
+#toolbar select{font:inherit;padding:3px 6px}
+#toolbar b{font-size:15px;margin-right:6px}
+#wrap{display:flex;gap:28px;align-items:flex-start;justify-content:center;padding:28px 18px 80px}
+#notes{width:340px;font-size:13px;line-height:1.65;background:#fff;border-radius:16px;padding:16px 18px;position:sticky;top:70px}
+#notes h4{margin:0 0 6px;font-size:14px}
+#notes code{background:#eef;padding:0 4px;border-radius:4px}
+body.shot #toolbar, body.shot #notes{display:none}
+body.shot #wrap{padding:0;display:block}
+
+/* ---------- 设备外框 ---------- */
+.device{position:relative;overflow:hidden;border-radius:36px;box-shadow:0 0 0 10px #15161a,0 24px 60px rgba(0,0,0,.35);
+  --sb:28px; background:var(--bg); color:var(--ink)}
+.device.phone{width:412px;height:892px}
+.device.tablet{width:738px;height:1060px;border-radius:28px}
+body.shot .device{border-radius:0;box-shadow:none}
+.statusbar{position:absolute;inset:0 0 auto 0;height:var(--sb);display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:12px;font-weight:600;z-index:40;color:var(--ink);pointer-events:none}
+
+/* ---------- 主题令牌 ---------- */
+.device{--bg:#F3F4F7;--surface:#FFFFFF;--surface2:#ECEDF2;--ink:#121216;--ink2:#6A6B76;--ink3:#9C9DA8;--divider:#E3E4EA;
+  --accent:#0A7CFF;--accent-ink:#FFFFFF;--accent-tint:rgba(10,124,255,.12);
+  --ok:#1E8E46;--ok-tint:rgba(30,142,70,.12);--warn:#C46A00;--warn-tint:rgba(196,106,0,.13);--danger:#D7322A;--danger-tint:rgba(215,50,42,.12);
+  --m-anc:#6C5CE7;--m-tr:#14B8D4;--m-off:#8E93A1;--scrim:rgba(10,10,20,.32);--thumb:#FFFFFF;--thumb-edge:rgba(0,0,0,.06);--ring-track:rgba(0,0,0,.08);--bar:rgba(243,244,247,.94)}
+.device[data-theme=dark]{--bg:#000000;--surface:#16161A;--surface2:#232329;--ink:#F4F4F6;--ink2:#9B9CA8;--ink3:#6B6C76;--divider:#2A2A31;
+  --accent:#3D9BFF;--accent-ink:#00172F;--accent-tint:rgba(61,155,255,.18);
+  --ok:#34D158;--ok-tint:rgba(52,209,88,.16);--warn:#FFC83D;--warn-tint:rgba(255,200,61,.15);--danger:#FF5147;--danger-tint:rgba(255,81,71,.16);
+  --m-anc:#8B7CFF;--m-tr:#3DD6EE;--m-off:#6E7383;--scrim:rgba(0,0,0,.55);--thumb:#33333B;--thumb-edge:rgba(255,255,255,.08);--ring-track:rgba(255,255,255,.12);--bar:rgba(0,0,0,.92)}
+
+/* ---------- App 骨架 ---------- */
+.app{position:absolute;inset:0;padding-top:var(--sb);--p:0;--p2:0}
+.topbar{position:absolute;top:var(--sb);left:0;right:0;height:56px;display:flex;align-items:center;gap:10px;padding:0 8px 0 20px;z-index:20}
+.topbar .compact{flex:1;display:flex;align-items:center;gap:10px;opacity:var(--p2);transform:translateY(calc((1 - var(--p2)) * 8px))}
+.topbar::before{content:"";position:absolute;inset:0;background:var(--bar);opacity:var(--p2);border-bottom:1px solid color-mix(in srgb,var(--divider) calc(var(--p2)*100%),transparent);z-index:-1}
+.compact .mini-art{width:30px;height:30px;border-radius:10px;background:var(--surface2);display:grid;place-items:center;color:var(--ink2)}
+.compact .t{font-weight:650;font-size:16px;line-height:1.1}
+.compact .s{font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.iconbtn{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;color:var(--ink);transition:transform var(--d-press) var(--e-standard),background var(--d-quick)}
+.iconbtn:active{transform:scale(.92);background:var(--surface2)}
+.scroller{position:absolute;inset:var(--sb) 0 0 0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;
+  transition:transform var(--d-emph) var(--e-decel),filter var(--d-emph)}
+.scroller::-webkit-scrollbar{display:none}
+.scroller.pushed{transform:translateX(-25%);filter:brightness(.9)}
+.home{padding:56px 20px 40px}
+.tablet .home{display:grid;grid-template-columns:340px 1fr;gap:24px;padding:72px 28px 40px;align-items:start}
+.tablet .topbar{padding-left:28px}
+.tablet .topbar .brand{display:block}
+.tablet .topbar .compact{display:none}
+.tablet .topbar::before{opacity:0}
+.brand{display:none;font-weight:750;font-size:20px;letter-spacing:-.2px;flex:1}
+
+/* ---------- 入场动效 ---------- */
+.enter{animation:rise var(--d-emph) var(--e-decel) both;animation-delay:calc(var(--i,0) * 40ms + 80ms)}
+@keyframes rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+.art.enter{animation:artIn var(--d-slow) var(--e-decel) both}
+@keyframes artIn{from{opacity:0;transform:translateY(16px) scale(.92)}to{opacity:1;transform:none}}
+
+/* ---------- Hero 舞台 ---------- */
+.hero{position:relative;text-align:center;padding:8px 0 22px}
+.tablet .hero{position:sticky;top:72px;background:var(--surface);border-radius:32px;padding:28px 20px 24px;overflow:hidden}
+.aura-wrap{position:absolute;left:50%;top:-30px;width:380px;height:340px;transform:translateX(-50%);pointer-events:none;z-index:0}
+.tablet .aura-wrap{top:-10px}
+.aura{position:absolute;inset:0;border-radius:50%;background:var(--aura,var(--m-off));
+  -webkit-mask:radial-gradient(closest-side,#000 0%,rgba(0,0,0,.55) 45%,transparent 100%);mask:radial-gradient(closest-side,#000 0%,rgba(0,0,0,.55) 45%,transparent 100%);
+  opacity:.38;transition:background-color var(--d-slow) var(--e-standard),opacity var(--d-slow);animation:breathe 4s ease-in-out infinite}
+.device[data-theme=dark] .aura{opacity:.5}
+.aura::after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 200deg,var(--m-anc),var(--m-tr),var(--m-anc));opacity:0;transition:opacity var(--d-slow)}
+.aura-wrap[data-mode=anc] .aura{--aura:var(--m-anc)}
+.aura-wrap[data-mode=tr] .aura{--aura:var(--m-tr)}
+.aura-wrap[data-mode=adaptive] .aura::after{opacity:1}
+.aura-wrap[data-mode=off] .aura,.aura-wrap[data-mode=none] .aura{--aura:var(--m-off);opacity:.22}
+.aura-wrap[data-mode=none] .aura{animation:none}
+.aura-wrap.busy .aura::before{content:"";position:absolute;inset:8%;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 60%,var(--accent) 85%,transparent);animation:spin 2.4s linear infinite;opacity:.9}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+@keyframes spin{to{transform:rotate(1turn)}}
+.hero>*:not(.aura-wrap){position:relative;z-index:1}
+.art{height:184px;display:flex;justify-content:center;align-items:center;gap:6px;margin:4px auto 6px;
+  transform-origin:50% 80%;transform:scale(calc(1 - var(--p) * .3));opacity:calc(1 - var(--p) * .9)}
+.tablet .art{height:220px;transform:none;opacity:1}
+.art img{height:100%;max-width:56%;object-fit:contain}
+.art img.case{height:80%;max-width:38%}
+.art svg.generic{width:168px;height:168px}
+.name{font-size:28px;font-weight:750;letter-spacing:-.4px;margin:6px 0 2px;line-height:1.2}
+.tablet .name{font-size:30px}
+.model{font-size:13px;color:var(--ink2);margin-bottom:14px}
+
+.status{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:7px 12px 7px 14px;border-radius:999px;background:var(--surface);font-size:14px;font-weight:560;
+  transition:transform var(--d-press) var(--e-standard),background var(--d-base);max-width:100%}
+.tablet .status{background:var(--surface2)}
+.status:active{transform:scale(.97)}
+.status .dot{width:8px;height:8px;border-radius:50%;background:var(--ink3);flex:none}
+.status .chev{color:var(--ink3);flex:none}
+.status.lv-ok .dot{background:var(--ok)}
+.status.lv-warn .dot{background:var(--warn);animation:pulse 1.6s ease-in-out infinite}
+.status.lv-bad .dot{background:var(--danger)}
+.status.lv-busy .dot{background:var(--accent);animation:pulse 1s ease-in-out infinite}
+.status.lv-warn{background:var(--warn-tint)} .status.lv-bad{background:var(--danger-tint)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 0%,transparent);opacity:1}50%{opacity:.35}}
+.status .txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status .txt.swap{animation:swap var(--d-base) var(--e-decel)}
+@keyframes swap{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+.battery{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:18px}
+.cell{background:var(--surface);border-radius:24px;padding:14px 8px 12px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.tablet .cell{background:var(--surface2)}
+.ring{position:relative;width:56px;height:56px}
+.ring>svg{width:56px;height:56px;transform:rotate(-90deg)}
+.ring circle{fill:none;stroke-width:5;stroke-linecap:round}
+.ring .track{stroke:var(--ring-track)}
+.ring .fill{stroke:var(--ok);transition:stroke-dashoffset 600ms var(--e-decel),stroke var(--d-base)}
+.cell.low .fill{stroke:var(--danger)} .cell.stale .fill{stroke:var(--ink3)}
+.ring .glyph{position:absolute;inset:0;display:grid;place-items:center;color:var(--ink2)}
+.cell .num{font-size:22px;font-weight:720;font-variant-numeric:tabular-nums;line-height:1}
+.cell .num small{font-size:13px;font-weight:600;margin-left:1px;color:var(--ink2)}
+.cell.low .num{color:var(--danger)} .cell.stale .num{color:var(--ink2)}
+.cell .lbl{font-size:12px;color:var(--ink2)}
+.hint{font-size:12px;color:var(--ink2);margin-top:10px}
+.cta{display:flex;width:100%;height:52px;margin-top:16px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-weight:650;font-size:16px;align-items:center;justify-content:center;gap:8px;
+  transition:transform var(--d-press) var(--e-standard)}
+.cta:active{transform:scale(.97)}
+
+/* setup steps */
+.steps{background:var(--surface);border-radius:28px;padding:6px;margin-top:6px;text-align:left}
+.tablet .steps{background:var(--surface2)}
+.step{display:flex;gap:14px;align-items:center;padding:14px 14px;border-radius:22px}
+.step .n{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;background:var(--surface2);color:var(--ink2);flex:none}
+.step.now{background:var(--accent-tint)} .step.now .n{background:var(--accent);color:var(--accent-ink)}
+.step.done .n{background:var(--ok);color:#fff}
+.step .tt{font-weight:620;font-size:15px} .step .dd{font-size:12px;color:var(--ink2);margin-top:2px}
+.step .go{margin-left:auto;color:var(--accent);font-weight:650;font-size:14px}
+
+/* ---------- 卡片通用 ---------- */
+.card{background:var(--surface);border-radius:28px;padding:18px 20px;margin-bottom:12px}
+.card h3{margin:0;font-size:17px;font-weight:650}
+.card header{display:flex;align-items:center;gap:10px}
+.card header .sub{font-size:12px;color:var(--ink2);margin-top:3px}
+.card header .grow{flex:1;min-width:0}
+.chip{font-size:13px;font-weight:600;padding:4px 10px;border-radius:999px;background:var(--surface2);color:var(--ink2);transition:background var(--d-base),color var(--d-base)}
+.chip.on{background:var(--accent-tint);color:var(--accent)} .chip.wait{background:var(--warn-tint);color:var(--warn)}
+
+/* noise capsule */
+.capsule{position:relative;display:flex;height:76px;margin-top:14px;border-radius:999px;background:var(--surface2);padding:5px}
+.capsule .thumb{position:absolute;top:5px;bottom:5px;left:calc(5px + (100% - 10px) / var(--n) * var(--i));width:calc((100% - 10px) / var(--n));
+  border-radius:999px;background:var(--thumb);box-shadow:0 0 0 1px var(--thumb-edge),0 4px 14px rgba(0,0,0,.08);transition:left var(--d-emph) var(--e-spring)}
+.capsule.pending .thumb{box-shadow:0 0 0 1.5px var(--accent);animation:waitGlow 1.2s ease-in-out infinite}
+@keyframes waitGlow{50%{box-shadow:0 0 0 1.5px var(--accent),0 0 0 6px var(--accent-tint)}}
+.capsule .seg{position:relative;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;color:var(--ink2);border-radius:999px;z-index:1;transition:color var(--d-base)}
+.capsule .seg svg{transition:transform var(--d-emph) var(--e-spring),color var(--d-base)}
+.capsule .seg.sel{color:var(--ink);font-weight:650}
+.capsule .seg.sel svg{transform:scale(1.12)}
+.capsule .seg[data-m=anc].sel svg{color:var(--m-anc)} .capsule .seg[data-m=tr].sel svg{color:var(--m-tr)} .capsule .seg[data-m=adaptive].sel svg{color:var(--accent)}
+.inline{font-size:12px;color:var(--ink2);margin:10px 4px 0;min-height:0}
+.inline:empty{display:none}
+.inline.err{color:var(--danger)}
+.shake{animation:shake 320ms var(--e-standard)}
+@keyframes shake{20%{transform:translateX(-4px)}40%{transform:translateX(4px)}60%{transform:translateX(-3px)}80%{transform:translateX(2px)}}
+
+/* switch（One UI 风格椭圆开关） */
+.sw{position:relative;width:52px;height:30px;border-radius:999px;background:var(--ink3);flex:none;transition:background var(--d-base) var(--e-standard)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform var(--d-base) var(--e-spring),width var(--d-press)}
+.sw:active::after{width:30px}
+.sw.on{background:var(--accent)} .sw.on::after{transform:translateX(22px)} .sw.on:active::after{transform:translateX(16px)}
+.sw.dis{opacity:.4;pointer-events:none}
+.sw.pend{background:color-mix(in srgb,var(--accent) 45%,var(--ink3))}
+
+/* handoff bridge */
+.bridge{position:relative;display:flex;align-items:center;margin:18px 2px 4px;height:84px}
+.node{width:56px;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--ink2);flex:none;z-index:1}
+.node .disc{width:52px;height:52px;border-radius:18px;background:var(--surface2);display:grid;place-items:center;color:var(--ink2);transition:background var(--d-base),color var(--d-base),box-shadow var(--d-base)}
+.track{position:relative;flex:1;height:2px;margin:0 6px 22px;background:repeating-linear-gradient(90deg,var(--ink3) 0 6px,transparent 6px 12px);opacity:.6}
+.bridge.moving .track{animation:march 600ms linear infinite}
+@keyframes march{to{background-position:24px 0}}
+.token{position:absolute;top:50%;left:var(--x,50%);width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;
+  box-shadow:0 6px 18px color-mix(in srgb,var(--accent) 40%,transparent);transition:left var(--d-travel) var(--e-decel),background var(--d-base),opacity var(--d-base)}
+.bridge.here .token{--x:24px} .bridge.remote .token{--x:calc(100% - 24px)}
+.bridge.unknown .token{--x:50%;background:var(--surface2);color:var(--ink2);box-shadow:none}
+.bridge.here .local .disc{background:var(--accent-tint);color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.bridge.remote .remote .disc{background:var(--surface2);color:var(--ink);box-shadow:0 0 0 2px var(--ink3) inset}
+.bridge.hop .token{animation:hop var(--d-travel) var(--e-decel)}
+@keyframes hop{50%{transform:translateY(-14px) scale(1.08)}}
+.bridge-cap{text-align:center;font-size:13px;color:var(--ink2);margin:2px 0 14px}
+.bridge-cap b{color:var(--ink);font-weight:620}
+.btnrow{display:flex;gap:8px}
+.btn{flex:1;height:46px;border-radius:999px;font-weight:620;font-size:15px;display:flex;align-items:center;justify-content:center;gap:6px;transition:transform var(--d-press) var(--e-standard),opacity var(--d-base)}
+.btn:active{transform:scale(.97)}
+.btn.tonal{background:var(--accent-tint);color:var(--accent)}
+.btn.ghost{background:var(--surface2);color:var(--ink)}
+.btn.danger{background:var(--danger-tint);color:var(--danger)}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.subrow{display:flex;align-items:center;gap:12px;margin-top:14px;padding-top:14px;border-top:1px solid var(--divider)}
+.subrow .grow{flex:1} .subrow .t{font-size:15px} .subrow .d{font-size:12px;color:var(--ink2);margin-top:2px}
+
+/* tiles */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.tile{position:relative;text-align:left;background:var(--surface);border-radius:24px;padding:14px;min-height:96px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;
+  transition:transform var(--d-press) var(--e-standard),background var(--d-base) var(--e-standard)}
+.tile:active{transform:scale(.96)}
+.tile .ic{width:38px;height:38px;border-radius:50%;background:var(--surface2);display:grid;place-items:center;color:var(--ink2);transition:background var(--d-base),color var(--d-base)}
+.tile .t{font-size:15px;font-weight:620} .tile .s{font-size:12px;color:var(--ink2);margin-top:2px}
+.tile.on{background:var(--accent-tint)} .tile.on .ic{background:var(--accent);color:var(--accent-ink)} .tile.on .s{color:var(--accent)}
+.tile.pend::before{content:"";position:absolute;inset:0;border-radius:24px;padding:1.5px;background:conic-gradient(from var(--a,0deg),transparent 0 70%,var(--accent));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:rot 1.2s linear infinite}
+@property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
+@keyframes rot{to{--a:360deg}}
+.tile.pend .s{color:var(--warn)}
+.tile.dis{opacity:.45;pointer-events:none}
+.tile.nav .ic{background:transparent;color:var(--ink2)}
+
+/* list rows */
+.group-t{font-size:13px;font-weight:600;color:var(--ink2);margin:20px 20px 8px}
+.list{background:var(--surface);border-radius:28px;overflow:hidden;margin-bottom:4px}
+.row{display:flex;align-items:center;gap:14px;min-height:60px;padding:12px 20px;position:relative;width:100%;text-align:left;transition:background var(--d-quick)}
+button.row:active{background:var(--surface2)}
+.row+.row::before{content:"";position:absolute;top:0;left:20px;right:20px;height:1px;background:var(--divider)}
+.row .grow{flex:1;min-width:0}
+.row .t{font-size:16px} .row .d{font-size:12px;color:var(--ink2);margin-top:2px;line-height:1.45}
+.row .v{font-size:14px;color:var(--ink2)} .row .chev{color:var(--ink3)}
+.row.accent .t{color:var(--accent)} .row.danger .t{color:var(--danger)}
+.row .lead{width:36px;height:36px;border-radius:12px;background:var(--surface2);display:grid;place-items:center;color:var(--ink2);flex:none}
+.badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--surface2);color:var(--ink2);white-space:nowrap}
+.badge.ok{background:var(--ok-tint);color:var(--ok)} .badge.warn{background:var(--warn-tint);color:var(--warn)} .badge.on{background:var(--accent-tint);color:var(--accent)}
+.foot{font-size:12px;color:var(--ink2);margin:8px 20px 0;line-height:1.55}
+.kv{display:flex;gap:14px;padding:11px 20px;font-size:13px;position:relative}
+.kv+.kv::before{content:"";position:absolute;top:0;left:20px;right:20px;height:1px;background:var(--divider)}
+.kv .k{width:118px;color:var(--ink2);flex:none} .kv .vv{flex:1;text-align:right;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12px;line-height:1.5}
+.log{margin:12px;border-radius:18px;background:var(--surface2);padding:12px 14px;font:12px/1.6 ui-monospace,"Cascadia Mono",Consolas,monospace;color:var(--ink2);white-space:pre-wrap;max-height:180px;overflow:auto}
+.devbanner{display:flex;gap:12px;align-items:flex-start;background:var(--warn-tint);color:var(--ink);border-radius:22px;padding:14px 16px;font-size:13px;line-height:1.5;margin:4px 0 4px}
+.devbanner svg{color:var(--warn);flex:none;margin-top:1px}
+.slider{position:relative;height:30px;margin:8px 0 2px;display:flex;align-items:center}
+.slider .tr{position:absolute;left:0;right:0;height:8px;border-radius:999px;background:var(--surface2)}
+.slider .fi{position:absolute;left:0;height:8px;border-radius:999px;background:var(--accent)}
+.slider .kn{position:absolute;width:26px;height:26px;margin-left:-13px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+
+/* ---------- 二级页面 ---------- */
+.page{position:absolute;inset:var(--sb) 0 0 0;background:var(--bg);overflow-y:auto;scrollbar-width:none;z-index:25;transform:translateX(100%);
+  transition:transform var(--d-emph) var(--e-decel);box-shadow:-12px 0 40px rgba(0,0,0,.08)}
+.page.on{transform:none}
+.page.out{transform:translateX(100%);transition:transform 220ms var(--e-accel)}
+.page.under{transform:translateX(-25%);filter:brightness(.92)}
+.page .pbar{position:sticky;top:0;height:64px;display:flex;align-items:center;gap:4px;padding:0 12px 0 6px;background:var(--bg);z-index:2}
+.page .pbar h2{font-size:22px;font-weight:720;margin:0;letter-spacing:-.2px}
+.page .pbody{padding:4px 20px 48px}
+.tablet .page{left:auto;width:440px;border-radius:28px 0 0 28px;box-shadow:-20px 0 60px rgba(0,0,0,.18)}
+.tablet .page.under{transform:translateX(-24px);filter:brightness(.95)}
+.tablet .scroller.pushed{transform:none;filter:none}
+.pscrim{position:absolute;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity var(--d-emph);z-index:24}
+.tablet .pscrim.on{opacity:1;pointer-events:auto}
+
+/* ---------- 底部弹层 ---------- */
+.scrim{position:absolute;inset:0;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity 300ms var(--e-standard);z-index:30}
+.scrim.on{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-radius:32px 32px 0 0;padding:10px 20px 28px;z-index:31;transform:translateY(calc(100% + 48px));visibility:hidden;transition:transform var(--d-emph) var(--e-decel),visibility 0s linear var(--d-emph)}
+.tablet .sheet{left:50%;width:560px;margin-left:-280px;bottom:24px;border-radius:32px}
+.sheet.on{transform:none;visibility:visible;transition:transform var(--d-emph) var(--e-decel),visibility 0s}
+.sheet .grab{width:36px;height:4px;border-radius:9px;background:var(--ink3);opacity:.5;margin:0 auto 14px}
+.sheet h3{margin:4px 4px 6px;font-size:20px;font-weight:700}
+.sheet p{margin:0 4px 16px;color:var(--ink2);font-size:14px;line-height:1.6}
+.pick{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:20px;width:100%;text-align:left}
+.pick.sel{background:var(--accent-tint)}
+.pick .radio{width:22px;height:22px;border-radius:50%;border:2px solid var(--ink3);flex:none;display:grid;place-items:center}
+.pick.sel .radio{border-color:var(--accent)} .pick.sel .radio::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.pick .t{font-size:16px} .pick .d{font-size:12px;color:var(--ink2)}
+
+/* ---------- 提示胶囊（替代 Toast） ---------- */
+.notice{position:absolute;left:50%;bottom:28px;transform:translate(-50%,140%);background:var(--ink);color:var(--bg);font-size:14px;font-weight:560;padding:12px 18px;border-radius:999px;z-index:45;
+  display:flex;gap:8px;align-items:center;white-space:nowrap;transition:transform var(--d-emph) var(--e-spring),opacity var(--d-base);opacity:0}
+.notice.on{transform:translate(-50%,0);opacity:1}
+
+/* ---------- 减弱动效 ---------- */
+.reduce *,.reduce *::before,.reduce *::after{animation:none!important;transition-duration:1ms!important}
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <b>LinkPods · Halo</b>
+  <label>设备 <select id="o-device"><option value="phone">手机 412dp</option><option value="tablet">平板 738dp（SM-X810 竖屏）</option></select></label>
+  <label>主题 <select id="o-theme"><option value="light">浅色</option><option value="dark">深色</option></select></label>
+  <label>场景 <select id="o-state"></select></label>
+  <label>型号 <select id="o-model"><option value="pro3">AirPods Pro 3（有产品图）</option><option value="generic">其他 / 未识别（绘制图标）</option></select></label>
+  <label><input type="checkbox" id="o-reduce"> 减弱动效</label>
+</div>
+<div id="wrap">
+  <div id="device" class="device phone"></div>
+  <aside id="notes"></aside>
+</div>
+
+<script>
+/* ======================= 图标（原创 24×24 线性图标，可直接转为 VectorDrawable pathData） ======================= */
+const I = {
+  gear:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.6"/>',
+  chev:'<path d="M9.5 6l6 6-6 6"/>',
+  back:'<path d="M15 5.5L8.5 12l6.5 6.5"/>',
+  buds:'<path d="M7.5 3.8a3.6 3.6 0 0 1 3.6 3.6v.5a3 3 0 0 1-1.9 2.8v7.6a1.7 1.7 0 0 1-3.4 0v-7.5A3.6 3.6 0 0 1 7.5 3.8z"/><path d="M16.5 3.8a3.6 3.6 0 0 0-3.6 3.6v.5a3 3 0 0 0 1.9 2.8v7.6a1.7 1.7 0 0 0 3.4 0v-7.5a3.6 3.6 0 0 0-1.7-7z"/>',
+  budL:'<path d="M11 4a4 4 0 0 1 4 4v.6a3.3 3.3 0 0 1-2.1 3.1V19a1.9 1.9 0 0 1-3.8 0v-7.4A4 4 0 0 1 11 4z"/>',
+  budR:'<path d="M13 4a4 4 0 0 0-4 4v.6a3.3 3.3 0 0 0 2.1 3.1V19a1.9 1.9 0 0 0 3.8 0v-7.4A4 4 0 0 0 13 4z"/>',
+  case:'<rect x="4" y="6" width="16" height="13" rx="4.5"/><path d="M4 10.5h16"/><circle cx="12" cy="14.5" r=".9" fill="currentColor"/>',
+  tablet:'<rect x="5" y="2.8" width="14" height="18.4" rx="2.6"/><path d="M10.5 18h3"/>',
+  remote:'<rect x="3" y="5" width="13" height="10" rx="2"/><path d="M1.8 18.5h15.4"/><rect x="17.5" y="8" width="4.5" height="10.5" rx="1.4"/>',
+  conv:'<path d="M4 5.5h9.5a2 2 0 0 1 2 2v4.8a2 2 0 0 1-2 2H9l-3.2 2.9v-2.9H4a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2z"/><path d="M18 9h2a2 2 0 0 1 2 2v4.8a2 2 0 0 1-2 2h-.5v2.7l-3-2.7H13"/>',
+  pvol:'<path d="M3.5 9.2h3.2L11 5.3v13.4l-4.3-3.9H3.5z"/><path d="M14.6 9.3a3.8 3.8 0 0 1 0 5.4"/><path d="M17.4 6.6a7.6 7.6 0 0 1 0 10.8"/>',
+  ear:'<path d="M7.5 9.5a5 5 0 0 1 10 0c0 3.2-3.2 4-3.2 7.2a3 3 0 0 1-5.6 1.4"/><path d="M10.4 9.8a2.1 2.1 0 0 1 4.2 0c0 1.2-1 1.6-1.5 2.4"/>',
+  more:'<rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/>',
+  anc:'<circle cx="12" cy="12" r="8.2"/><circle cx="12" cy="12" r="4.2" fill="currentColor"/>',
+  tr:'<circle cx="12" cy="12" r="3.6"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8"/>',
+  adaptive:'<circle cx="12" cy="12" r="8.2"/><path d="M12 3.8a8.2 8.2 0 0 1 0 16.4z" fill="currentColor"/>',
+  off:'<circle cx="12" cy="12" r="8.2"/><path d="M6.2 17.8L17.8 6.2"/>',
+  check:'<path d="M5 12.5l4.2 4.2L19 7"/>',
+  alert:'<path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.2v.3"/>',
+  code:'<path d="M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.6 5.5l-3.2 13"/>',
+  bt:'<path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"/>',
+  copy:'<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2.5"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/>',
+  swap:'<path d="M4 8h13.5l-3.5-3.5M20 16H6.5l3.5 3.5"/>',
+  shield:'<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/>',
+  vol:'<path d="M3.5 9.2h3.2L11 5.3v13.4l-4.3-3.9H3.5z"/><path d="M15 9.3a3.8 3.8 0 0 1 0 5.4"/>',
+  flask:'<path d="M9 3h6M10 3v6L4.8 18.2A1.9 1.9 0 0 0 6.5 21h11a1.9 1.9 0 0 0 1.7-2.8L14 9V3"/><path d="M7.5 14.5h9"/>',
+  info:'<circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.5M12 7.6v.3"/>'
+};
+const svg=(k,s=24,sw=1.8)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[k]}</svg>`;
+const GENERIC_ART=`<svg class="generic" viewBox="0 0 200 200" aria-hidden="true">
+  <defs><linearGradient id="gb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--surface)"/><stop offset="1" stop-color="var(--surface2)"/></linearGradient></defs>
+  <g stroke="var(--ink3)" stroke-width="1.5" fill="url(#gb)">
+    <path d="M70 34c17 0 30 13 30 30v4c0 10-6 19-15 23v66a12 12 0 0 1-24 0V91c-12-5-21-17-21-31 0-14 13-26 30-26z"/>
+    <path d="M130 34c-17 0-30 13-30 30v4c0 10 6 19 15 23v66a12 12 0 0 0 24 0V91c12-5 21-17 21-31 0-14-13-26-30-26z" transform="translate(4 0)"/>
+  </g>
+  <circle cx="80" cy="60" r="6" fill="var(--ink3)" opacity=".55"/><circle cx="124" cy="60" r="6" fill="var(--ink3)" opacity=".55"/>
+</svg>`;
+
+/* ======================= 场景（对应 StatusSummaryPolicy 各分支，文案为新版用户文案） ======================= */
+const SC = {
+  setup:{label:'① 首次使用：缺附近设备权限', setup:0, level:'off', head:'先完成两步设置', mode:'none', note:'优先级 1–2（缺权限 / 未选耳机）不显示状态胶囊，Hero 换成“设置步骤”卡。完成后自动收起。'},
+  pick:{label:'② 首次使用：未选择耳机', setup:1, level:'off', head:'选择你的 AirPods', mode:'none', note:'第 1 步打勾，第 2 步高亮；点“选择”弹出设备选择底部弹层。'},
+  idle:{label:'③ 未连接（服务未运行）', level:'off', head:'未连接', action:'连接耳机', bat:[78,80,41], stale:1, mode:'none', ctrl:false, note:'电量显示最近一次读数（灰色环 + “未更新”）。主按钮=连接耳机（CONTROL_ONLY）。下方控制卡整体禁用但仍可见，降低“页面突变”。'},
+  connecting:{label:'④ 正在连接', level:'busy', head:'正在连接耳机…', bat:[78,80,41], stale:1, mode:'none', busy:1, ctrl:false, note:'Aura 出现旋转扫光；状态点以 1s 呼吸。无操作按钮。'},
+  auto:{label:'⑤ 正常 · 自动切换 · 声音在本机', level:'ok', head:'声音在本机', bat:[82,80,45], mode:'anc', auto:true, owner:'here', ctrl:true, note:'最常见状态。Aura 颜色=当前噪声模式（降噪=靛紫、通透=青、自适应=双色渐变、关闭/未知=灰）。'},
+  yielded:{label:'⑥ 正常 · 声音在其他设备', level:'ok', head:'声音在其他设备', bat:[82,80,45], mode:'tr', auto:true, owner:'remote', ctrl:true, note:'耳机令牌停在右侧“其他设备”。主操作在自动切换卡片：切到本机。'},
+  control:{label:'⑦ 正常 · 已连接（自动切换关）', level:'ok', head:'已连接', bat:[82,80,45], mode:'adaptive', auto:false, owner:'here', ctrl:true, note:'自动切换设备开关关闭时仅控制耳机，不干预其他设备。'},
+  attention:{label:'⑧ 需注意 · 缺通知使用权', level:'warn', head:'自动切换需要“通知使用权”', action:'去授权', bat:[82,80,45], mode:'anc', auto:true, owner:'unknown', ctrl:true, note:'需注意级：胶囊整体黄色淡底 + 黄点脉冲；Hero 出现唯一主按钮。'},
+  bridge:{label:'⑨ 不可用 · 需兼容设置', level:'bad', head:'此设备需要额外的兼容设置', action:'查看兼容方案', bat:[null,null,null], mode:'none', ctrl:false, note:'唯一允许从首页直达开发者选项的情形：主按钮“查看兼容方案”打开 开发者选项 → 兼容桥接 区块并高亮。'},
+  low:{label:'⑩ 低电量（≤20%）', level:'ok', head:'声音在本机', bat:[14,62,8], mode:'tr', auto:true, owner:'here', ctrl:true, note:'≤20% 的电量环与数字变红；不做闪烁，避免焦虑。'},
+};
+
+/* ======================= 状态 ======================= */
+const Q=new URLSearchParams(location.search);
+const S={device:Q.get('device')||'phone',theme:Q.get('theme')||'light',state:Q.get('state')||'auto',model:Q.get('model')||'pro3',
+  reduce:Q.get('reduce')==='1',page:Q.get('page')||'home',sheet:Q.get('sheet')||'',scroll:Number(Q.get('scroll')||0)};
+if(Q.get('shot')==='1')document.body.classList.add('shot');
+let M={}; // live model for current scenario
+const MODES=[{m:'off',n:'关闭',v:1},{m:'tr',n:'通透',v:3},{m:'anc',n:'降噪',v:2},{m:'adaptive',n:'自适应',v:4}];
+
+function init(){
+  const st=document.getElementById('o-state');
+  st.innerHTML=Object.entries(SC).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join('');
+  for(const k of ['device','theme','state','model']){const el=document.getElementById('o-'+k);el.value=S[k];el.onchange=()=>{S[k]=el.value;S.page='home';S.sheet='';mount();}}
+  const rd=document.getElementById('o-reduce');rd.checked=S.reduce;rd.onchange=()=>{S.reduce=rd.checked;mount();};
+  mount();
+  if(S.page!=='home')setTimeout(()=>{ if(S.page==='developer'){push('settings',true);push('developer',true);} else push(S.page,true); },10);
+  if(S.sheet)setTimeout(()=>openSheet(S.sheet,true),20);
+}
+
+/* ======================= 渲染 ======================= */
+function mount(){
+  const sc=SC[S.state];
+  M={...sc, mode:sc.mode, auto:!!sc.auto, owner:sc.owner||'unknown', keep:false,
+     tiles:{conv:true,pvol:false,ear:true}, more:{oneBud:true,swipe:true,autoPause:false}};
+  const d=document.getElementById('device');
+  d.className='device '+S.device+(S.reduce?' reduce':'');
+  d.dataset.theme=S.theme;
+  d.innerHTML=`<div class="statusbar"><span>22:03</span><span>◔ ▂▄▆ 100</span></div>
+  <div class="app" id="app">
+    <div class="topbar">
+      <div class="brand">LinkPods</div>
+      <div class="compact" aria-hidden="true"><div class="mini-art">${svg('buds',20)}</div>
+        <div><div class="t">Norton's AirPods</div><div class="s">${compactBattery()}</div></div></div>
+      <button class="iconbtn" aria-label="设置" onclick="push('settings')">${svg('gear')}</button>
+    </div>
+    <div class="scroller" id="scroller"><div class="home">${hero()}<div class="controls">${controls()}</div></div></div>
+    <div class="pscrim" id="pscrim" onclick="pop()"></div>
+    <div class="scrim" id="scrim" onclick="closeSheet()"></div>
+    <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+    <div class="notice" id="notice" role="status"></div>
+  </div>`;
+  stack=[];
+  const sc2=document.getElementById('scroller');
+  sc2.addEventListener('scroll',()=>{ if(S.device!=='phone')return;
+    const y=sc2.scrollTop, p=Math.min(1,y/160), p2=Math.min(1,Math.max(0,(y-150)/60));
+    const app=document.getElementById('app');app.style.setProperty('--p',p.toFixed(3));app.style.setProperty('--p2',p2.toFixed(3));});
+  if(S.device==='tablet'){document.getElementById('app').style.setProperty('--p2',0);}
+  if(S.scroll>0&&S.device==='phone'){sc2.scrollTop=S.scroll;sc2.dispatchEvent(new Event('scroll'));}
+  notes();
+}
+function compactBattery(){const b=M.bat||[null,null,null];const f=v=>v==null?'--':v;return `L ${f(b[0])} · R ${f(b[1])} · 盒 ${f(b[2])}`;}
+
+function hero(){
+  const setup=M.setup!==undefined;
+  const art=(S.model==='pro3'&&!setup)
+    ?`<img src="../../../apps/android/res/drawable/lp_earbuds.png" alt=""><img class="case" src="../../../apps/android/res/drawable/lp_case.png" alt="">`
+    :GENERIC_ART;
+  const modelTxt=S.model==='pro3'?'AirPods Pro 3':'AirPods';
+  let lower='';
+  if(M.setup!==undefined){
+    const s=M.setup;
+    lower=`<div class="steps enter" style="--i:2">
+      ${stepRow(0,s,'允许“附近设备”权限','用于找到并连接已配对的 AirPods','授权')}
+      ${stepRow(1,s,'选择你的 AirPods','先在系统蓝牙里完成配对','选择')}
+    </div><p class="hint enter" style="--i:3">完成后即可查看电量、切换降噪。</p>`;
+  }else{
+    lower=`<button class="status lv-${M.level} enter" style="--i:1" onclick="openSheet('status')" aria-label="状态：${M.head}，点按查看说明">
+        <i class="dot"></i><span class="txt" id="stxt">${M.head}</span><span class="chev">${svg('chev',16,2)}</span></button>
+      ${battery()}
+      ${M.stale?'<p class="hint">电量未更新 · 显示最近一次读数</p>':''}
+      ${M.action?`<button class="cta enter" style="--i:3" onclick="primary()">${M.action}</button>`:''}`;
+  }
+  return `<section class="hero">
+    <div class="aura-wrap ${M.busy?'busy':''}" id="aura" data-mode="${M.mode}"><div class="aura"></div></div>
+    <div class="art enter">${art}</div>
+    <h1 class="name enter" style="--i:0">${setup?'欢迎使用 LinkPods':'Norton\'s AirPods'}</h1>
+    <div class="model enter" style="--i:0">${setup?'AirPods 的 Android 伴侣':modelTxt}</div>
+    ${lower}
+  </section>`;
+}
+function stepRow(i,cur,t,d,go){
+  const cls=i<cur?'done':i===cur?'now':'';
+  return `<div class="step ${cls}"><div class="n">${i<cur?svg('check',16,2.4):i+1}</div><div><div class="tt">${t}</div><div class="dd">${d}</div></div>
+    ${i===cur?`<button class="go" onclick="${i===0?'grantDemo()':"openSheet('picker')"}">${go}</button>`:''}</div>`;
+}
+function battery(){
+  const b=M.bat||[null,null,null];const lab=['左耳','右耳','充电盒'];const g=['budL','budR','case'];
+  const C=2*Math.PI*24;
+  return `<div class="battery enter" style="--i:2">${b.map((v,i)=>{
+    const low=v!=null&&v<=20, off=v==null?C:C*(1-v/100);
+    return `<div class="cell ${low?'low':''} ${M.stale?'stale':''}" role="img" aria-label="${lab[i]}电量 ${v==null?'未知':v+'%'}${M.stale?'，未更新':''}">
+      <div class="ring"><svg viewBox="0 0 56 56"><circle class="track" cx="28" cy="28" r="24"/><circle class="fill" cx="28" cy="28" r="24" stroke-dasharray="${C}" stroke-dashoffset="${off}"/></svg>
+      <div class="glyph">${svg(g[i],20,1.7)}</div></div>
+      <div class="num">${v==null?'--':v}${v==null?'':'<small>%</small>'}</div><div class="lbl">${lab[i]}</div></div>`;}).join('')}</div>`;
+}
+
+function controls(){
+  if(M.setup!==undefined)return '';
+  const dis=!M.ctrl;
+  const modes=MODES.filter(x=>S.model==='pro3'||x.m!=='adaptive');
+  const idx=modes.findIndex(x=>x.m===M.mode);
+  const modeName=idx>=0?modes[idx].n:'尚未读取';
+  const noise=`<section class="card noise enter" style="--i:3;${dis?'opacity:.5;pointer-events:none':''}">
+    <header><h3 class="grow">噪声控制</h3><span class="chip ${idx>=0&&!dis?'on':''}" id="mchip">${dis?'未连接':modeName}</span></header>
+    <div class="capsule" id="capsule" role="radiogroup" aria-label="噪声控制" style="--n:${modes.length};--i:${Math.max(0,idx)}">
+      ${idx>=0?'<div class="thumb"></div>':''}
+      ${modes.map((x,i)=>`<button class="seg ${i===idx?'sel':''}" data-m="${x.m}" role="radio" aria-checked="${i===idx}" onclick="setMode('${x.m}',${i})">${svg(x.m,26)}<span>${x.n}</span></button>`).join('')}
+    </div>
+    <p class="inline" id="ninline"></p>
+  </section>`;
+  const ownerCap={here:'声音在<b>本机</b>',remote:'声音在<b>其他设备</b>',unknown:'<b>未确认</b>声音去向'}[M.owner];
+  const handoff=`<section class="card handoff enter" style="--i:4;${dis?'opacity:.5;pointer-events:none':''}">
+    <header><div class="grow"><h3>自动切换设备</h3><div class="sub">本机播放时自动连过来，暂停后交回其他设备</div></div>
+      <button class="sw ${M.auto?'on':''}" role="switch" aria-checked="${M.auto}" aria-label="自动切换设备" onclick="toggleAuto(this)"></button></header>
+    <div class="bridge ${M.owner}" id="bridge" aria-label="声音去向">
+      <div class="node local"><div class="disc">${svg('tablet',24)}</div>本机</div>
+      <div class="track"><div class="token">${svg('buds',20,1.8)}</div></div>
+      <div class="node remote"><div class="disc">${svg('remote',24)}</div>其他设备</div>
+    </div>
+    <p class="bridge-cap" id="bcap">${ownerCap}</p>
+    <div class="btnrow">
+      <button class="btn tonal" id="b-here" onclick="handoffHere()" ${M.owner==='here'?'disabled':''}>${svg('swap',18,2)}切到本机</button>
+      <button class="btn ghost" id="b-yield" onclick="yieldAway()" ${M.owner!=='here'?'disabled':''}>交给其他设备</button>
+    </div>
+    <div class="subrow"><div class="grow"><div class="t">锁定在本机</div><div class="d" id="keepd">${M.auto?'不被其他设备抢走声音':'开启自动切换设备后可用'}</div></div>
+      <button class="sw ${M.auto?'':'dis'} ${M.keep?'on':''}" id="keepsw" role="switch" aria-checked="${M.keep}" aria-label="锁定在本机" onclick="this.classList.toggle('on')"></button></div>
+  </section>`;
+  const T=(k,ic,t,on)=>`<button class="tile ${on?'on':''} ${dis?'dis':''}" data-k="${k}" role="switch" aria-checked="${on}" onclick="toggleTile(this)">
+      <div class="ic">${svg(ic,22)}</div><div><div class="t">${t}</div><div class="s">${dis?'尚未读取':on?'已开启':'已关闭'}</div></div></button>`;
+  const tiles=`<div class="tiles enter" style="--i:5">
+    ${T('conv','conv','对话感知',M.tiles.conv)}${T('pvol','pvol','个性化音量',M.tiles.pvol)}${T('ear','ear','自动入耳检测',M.tiles.ear)}
+    <button class="tile nav" onclick="push('earbud')"><div class="ic">${svg('more',22)}</div><div><div class="t">更多耳机设置</div><div class="s">单耳降噪、音量滑动…</div></div></button>
+  </div>`;
+  return noise+handoff+tiles;
+}
+
+/* ======================= 二级页面 ======================= */
+let stack=[];
+const PAGES={
+  earbud:{title:'耳机设置',body:()=>`
+    <div class="group-t">聆听</div>
+    <div class="list">
+      ${swRow('单耳降噪','只戴一只耳机时也保持降噪',true)}
+      ${swRow('音量滑动','在耳机柄上滑动调节音量',true)}
+    </div>
+    <div class="group-t">佩戴</div>
+    <div class="list">
+      ${swRow('摘下自动暂停','自动交接下摘下暂停，60 秒内戴回续播；不会播放你手动暂停的内容',false)}
+    </div>
+    <div class="group-t">本机媒体音量</div>
+    <div class="list"><div class="row" style="flex-direction:column;align-items:stretch;gap:4px">
+      <div style="display:flex;align-items:center;gap:10px"><span style="color:var(--ink2)">${svg('vol',20)}</span><span class="grow t" style="flex:1">媒体音量</span><span class="v" style="color:var(--accent);font-weight:650">62%</span></div>
+      <div class="slider"><div class="tr"></div><div class="fi" style="width:62%"></div><div class="kn" style="left:62%"></div></div>
+      <div class="d">调节的是这台设备的媒体音量</div></div></div>
+    <p class="foot">此型号不支持或耳机尚未回报的设置不会显示。</p>`},
+  settings:{title:'设置',body:()=>`
+    <div class="group-t">我的耳机</div>
+    <div class="list">
+      <div class="row"><div class="lead">${svg('buds',20)}</div><div class="grow"><div class="t">Norton's AirPods</div><div class="d">AirPods Pro 3 · 已配对</div></div>
+        <button class="badge on" onclick="openSheet('picker')">更换</button></div>
+      <button class="row" onclick="toast('打开系统蓝牙设置')"><div class="lead">${svg('bt',20)}</div><div class="grow"><div class="t">系统蓝牙设置</div><div class="d">配对、重命名或移除耳机</div></div><span class="chev">${svg('chev',18)}</span></button>
+    </div>
+    <div class="group-t">权限</div>
+    <div class="list">
+      <button class="row" onclick="toast('打开通知使用权设置')"><div class="grow"><div class="t">通知使用权</div><div class="d">用于感知播放状态，实现自动切换设备</div></div><span class="badge warn">去授权</span></button>
+      <div class="row"><div class="grow"><div class="t" style="color:var(--ink2);font-size:14px">附近设备 · 通知</div></div><span class="badge ok">已允许</span></div>
+    </div>
+    <div class="group-t">关于</div>
+    <div class="list">
+      <div class="row"><div class="grow"><div class="t">LinkPods</div><div class="d">版本 1.3</div></div></div>
+      <button class="row" onclick="push('developer')"><div class="lead">${svg('code',20)}</div><div class="grow"><div class="t">开发者选项</div><div class="d">连接详情、兼容桥接、实验功能与运行日志</div></div><span class="chev">${svg('chev',18)}</span></button>
+    </div>`},
+  developer:{title:'开发者选项',body:()=>`
+    <div class="devbanner">${svg('alert',20)}<div>这里的内容用于排查问题和测试新功能。不清楚用途时，保持默认即可。</div></div>
+    <div class="group-t">连接详情</div>
+    <div class="list" style="padding:4px 0">
+      ${kv('耳机控制 (AACP)','通道就绪')}${kv('自动交接','运行中 · 目标输出已确认')}${kv('媒体音频 (A2DP)','已连接 · 正在播放')}
+      ${kv('通话音频 (HFP)','已连接 · 空闲')}${kv('系统路由','BT_A2DP → Norton\'s AirPods')}${kv('连接能力','直连可用')}
+      ${kv('兼容桥接','当前无需')}${kv('媒体状态权限','已允许')}
+    </div>
+    <div class="group-t">会话操作</div>
+    <div class="list">
+      ${actRow('连接耳机（仅控制）','CONTROL_ONLY，不接管音频')}${actRow('启用自动交接','AUTO_HANDOFF')}
+      ${actRow('关闭自动交接（保留控制）','')}${actRow('手动切换到此耳机','')}${actRow('立即让出耳机','')}
+      <button class="row danger" onclick="toast('已停止连接')"><div class="grow"><div class="t">停止连接</div></div></button>
+    </div>
+    <div class="group-t" id="sec-bridge">兼容桥接</div>
+    <div class="list">
+      ${actRow('检查 Root 与运行环境','只读检查，不会准备桥接')}${actRow('准备兼容桥接','仅在明确缺少系统兼容能力时需要；临时 Root 需单独确认')}
+      <div class="log" style="max-height:none">Root 尚未检测；直连无需此项</div>
+    </div>
+    <div class="group-t">实验功能</div>
+    <div class="list">
+      ${swRow('BLE 广播电量（估算）','仅前台、控制通道无电量时参考；约 10% 步进，不解锁控制',false)}
+      ${swRow('免 Root 交接实验','控制通道未就绪时，播放尝试连接，暂停后自动让出',false)}
+      <div class="row" style="flex-direction:column;align-items:stretch;gap:2px">
+        <div style="display:flex"><span class="t" style="flex:1">空闲自动让出延迟</span><span style="color:var(--accent);font-weight:650">4 秒</span></div>
+        <div class="slider"><div class="tr"></div><div class="fi" style="width:33%"></div><div class="kn" style="left:33%"></div></div>
+        <div class="d">暂停超过此时长后自动释放耳机（建议 3–5 秒）</div></div>
+    </div>
+    <div class="group-t" style="display:flex;align-items:center">运行记录<span style="flex:1"></span><button class="badge on" onclick="toast('已复制运行记录')">复制</button></div>
+    <div class="list"><div class="log">22:01:12 control: channel ready (pro3, A3063)
+22:01:12 battery L82 R80 C45
+22:01:40 playback: started → handoff requested
+22:01:41 route: target output confirmed
+22:02:55 playback: paused 4s → yield</div></div>
+    <p class="foot" style="text-align:center;margin-top:18px">LinkPods 1.3 · build 104 · lp.pods</p>`},
+};
+const swRow=(t,d,on)=>`<div class="row"><div class="grow"><div class="t">${t}</div>${d?`<div class="d">${d}</div>`:''}</div><button class="sw ${on?'on':''}" role="switch" aria-checked="${on}" aria-label="${t}" onclick="this.classList.toggle('on')"></button></div>`;
+const kv=(k,v)=>`<div class="kv"><div class="k">${k}</div><div class="vv">${v}</div></div>`;
+const actRow=(t,d)=>`<button class="row accent" onclick="toast('${t}')"><div class="grow"><div class="t">${t}</div>${d?`<div class="d">${d}</div>`:''}</div></button>`;
+
+function push(name,instant){
+  const app=document.getElementById('app');const P=PAGES[name];if(!P)return;
+  const el=document.createElement('div');el.className='page';el.setAttribute('role','region');el.setAttribute('aria-label',P.title);
+  el.innerHTML=`<div class="pbar"><button class="iconbtn" aria-label="返回" onclick="pop()">${svg('back')}</button><h2>${P.title}</h2></div><div class="pbody">${P.body()}</div>`;
+  app.appendChild(el);
+  if(stack.length)stack[stack.length-1].classList.add('under');
+  else{document.getElementById('scroller').classList.add('pushed');document.getElementById('pscrim').classList.add('on');}
+  stack.push(el);
+  if(instant)el.style.transition='none';
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{el.classList.add('on');if(instant)setTimeout(()=>el.style.transition='',30);}));
+  notes(name);
+}
+function pop(){
+  const el=stack.pop();if(!el)return;
+  el.classList.remove('on');el.classList.add('out');setTimeout(()=>el.remove(),240);
+  if(stack.length)stack[stack.length-1].classList.remove('under');
+  else{document.getElementById('scroller').classList.remove('pushed');document.getElementById('pscrim').classList.remove('on');}
+  notes(stack.length?null:'home');
+}
+
+/* ======================= 弹层 ======================= */
+function openSheet(kind,instant){
+  const sh=document.getElementById('sheet');
+  if(kind==='status'){
+    const det={off:'连接后可以查看电量、切换噪声控制。',busy:'正在与耳机建立控制连接，通常几秒内完成。',ok:'耳机已连接。自动交接开启时，本机开始播放会把声音切过来，暂停一会儿后会让给其他设备。',
+      warn:'耳机控制正常，但缺少“通知使用权”，LinkPods 无法知道本机是否在播放，所以暂时不能自动交接。',bad:'这台设备的系统不支持直接连接耳机控制，需要准备兼容桥接。这是进阶操作，请先阅读说明。'}[M.level];
+    sh.innerHTML=`<div class="grab"></div><h3>${M.head}</h3><p>${det}</p>${M.action?`<button class="cta" onclick="closeSheet();primary()">${M.action}</button>`:`<button class="btn ghost" style="width:100%" onclick="closeSheet()">好的</button>`}`;
+  }else{
+    sh.innerHTML=`<div class="grab"></div><h3>选择耳机</h3><p>只列出系统中已配对的设备，AirPods 排在前面。</p>
+      ${[['Norton\'s AirPods','AirPods Pro 3',1],['AirPods（客厅）','AirPods 4',0],['Galaxy Buds3 Pro','非 AirPods',0]].map(([t,d,s])=>`<button class="pick ${s?'sel':''}" onclick="pickDemo(this)"><span class="radio"></span><span class="lead" style="width:36px;height:36px;border-radius:12px;background:var(--surface2);display:grid;place-items:center;color:var(--ink2)">${svg('buds',20)}</span><span><div class="t">${t}</div><div class="d">${d}</div></span></button>`).join('')}
+      <button class="btn ghost" style="width:100%;margin-top:14px" onclick="toast('打开系统蓝牙设置')">${svg('bt',18)}去系统蓝牙配对新耳机</button>`;
+  }
+  if(instant){sh.style.transition='none';document.getElementById('scrim').style.transition='none';}
+  document.getElementById('scrim').classList.add('on');sh.classList.add('on');
+}
+function closeSheet(){document.getElementById('scrim').classList.remove('on');document.getElementById('sheet').classList.remove('on');}
+
+/* ======================= 交互模拟 ======================= */
+function setMode(m,i){
+  if(m===M.mode)return;
+  const cap=document.getElementById('capsule'),chip=document.getElementById('mchip'),inl=document.getElementById('ninline');
+  if(!cap.querySelector('.thumb'))cap.insertAdjacentHTML('afterbegin','<div class="thumb"></div>');
+  cap.style.setProperty('--i',i);cap.classList.add('pending');
+  cap.querySelectorAll('.seg').forEach((s,j)=>{s.classList.toggle('sel',j===i);s.setAttribute('aria-checked',j===i);});
+  chip.className='chip wait';chip.textContent='等待耳机确认';inl.className='inline';inl.textContent='';
+  const fail=(m==='off'&&S.state==='low'); // 演示：低电量场景下“关闭”模拟超时失败
+  setTimeout(()=>{
+    cap.classList.remove('pending');
+    if(fail){
+      const back=[...cap.querySelectorAll('.seg')].findIndex(s=>s.dataset.m===M.mode);
+      cap.style.setProperty('--i',back);cap.querySelectorAll('.seg').forEach((s,j)=>s.classList.toggle('sel',j===back));
+      cap.classList.add('shake');setTimeout(()=>cap.classList.remove('shake'),340);
+      chip.className='chip on';chip.textContent=MODES.find(x=>x.m===M.mode).n;
+      inl.className='inline err';inl.textContent='耳机未确认此设置，已恢复为之前的模式';setTimeout(()=>{inl.textContent='';},4000);
+      return;
+    }
+    M.mode=m;chip.className='chip on';chip.textContent=MODES.find(x=>x.m===m).n;
+    document.getElementById('aura').dataset.mode=m;
+  },900);
+}
+function toggleTile(el){
+  if(el.classList.contains('pend'))return;
+  const on=!el.classList.contains('on');el.classList.add('pend');el.querySelector('.s').textContent='等待耳机确认';
+  setTimeout(()=>{el.classList.remove('pend');el.classList.toggle('on',on);el.setAttribute('aria-checked',on);el.querySelector('.s').textContent=on?'已开启':'已关闭';},800);
+}
+function toggleAuto(el){
+  M.auto=!M.auto;el.classList.toggle('on',M.auto);el.setAttribute('aria-checked',M.auto);
+  const k=document.getElementById('keepsw');k.classList.toggle('dis',!M.auto);
+  document.getElementById('keepd').textContent=M.auto?'对端请求时不让出、不暂停本机':'仅在自动交接开启时生效';
+  swapStatus(M.auto?'一切就绪 · 自动交接已开启':'已连接 · 自动交接已关闭');
+}
+function swapStatus(t){const s=document.getElementById('stxt');if(!s)return;s.textContent=t;s.classList.remove('swap');void s.offsetWidth;s.classList.add('swap');}
+function moveToken(owner,cap,status){
+  const b=document.getElementById('bridge');
+  b.classList.add('moving');
+  setTimeout(()=>{b.classList.remove('here','remote','unknown');b.classList.add(owner,'hop');
+    setTimeout(()=>{b.classList.remove('hop','moving');document.getElementById('bcap').innerHTML=cap;
+      document.getElementById('b-here').disabled=owner==='here';document.getElementById('b-yield').disabled=owner!=='here';
+      if(status)swapStatus(status);},520);},700);
+}
+function handoffHere(){document.getElementById('bcap').innerHTML='正在请求切换…';moveToken('here','声音在<b>本机</b>','一切就绪 · 自动交接已开启');toastLater('已切到本机',1300);}
+function yieldAway(){document.getElementById('bcap').innerHTML='正在让出…';moveToken('remote','已让给<b>其他设备</b>','已让给其他设备');toastLater('已暂停本机并让出耳机',1300);}
+function primary(){
+  if(M.level==='bad'){push('settings');setTimeout(()=>{push('developer');setTimeout(()=>{const p=stack[stack.length-1];const sec=p.querySelector('#sec-bridge');p.scrollTo({top:sec.offsetTop-70,behavior:'smooth'});sec.nextElementSibling.animate([{boxShadow:'0 0 0 0 var(--accent)'},{boxShadow:'0 0 0 3px var(--accent)'},{boxShadow:'0 0 0 0 var(--accent)'}],{duration:1400,iterations:2});},420);},380);return;}
+  if(M.level==='off'){S.state='connecting';mount();setTimeout(()=>{S.state='auto';mount();toast('耳机已连接');},2200);return;}
+  toast('打开系统设置：'+M.action);
+}
+function grantDemo(){S.state='pick';mount();}
+function pickDemo(el){el.parentElement.querySelectorAll('.pick').forEach(p=>p.classList.remove('sel'));el.classList.add('sel');setTimeout(()=>{closeSheet();if(SC[S.state].setup!==undefined){S.state='idle';setTimeout(mount,320);}},260);}
+let tt;function toast(t){const n=document.getElementById('notice');n.innerHTML=svg('check',18,2.2)+t;n.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>n.classList.remove('on'),2400);}
+function toastLater(t,ms){setTimeout(()=>toast(t),ms);}
+
+/* ======================= 注释面板 ======================= */
+function notes(page){
+  const sc=SC[S.state];const n=document.getElementById('notes');
+  const pg=page||'home';
+  const P={home:'首页只回答 4 个问题：耳机在不在、电量多少、什么模式、声音在哪。',earbud:'耳机设置：低频耳机开关 + 本机媒体音量。不支持的项直接隐藏，而不是“暂未接入”。',
+    settings:'设置：普通用户唯一需要的 App 级设置。底部唯一的“开发者选项”入口。',developer:'开发者选项：旧版“连接与诊断”“运行记录”、Root/桥接、实验功能全部收拢于此。'}[pg]||'';
+  n.innerHTML=`<h4>当前：${sc.label}</h4><p>${sc.note}</p><h4>页面</h4><p>${P}</p>
+  <h4>可以试试</h4><p>· 点噪声胶囊（900ms 后耳机“确认”，Aura 换色）<br>· 场景⑩点“关闭”=模拟确认超时（回弹+抖动+行内错误）<br>· 点功能磁贴（等待确认的描边流光）<br>· 交接卡“切到本机 / 让出耳机”（令牌跳跃迁移）<br>· 手机上下滚动（Hero 折叠为顶栏）<br>· 点状态胶囊（状态说明底部弹层）<br>· 齿轮 → 设置 → 开发者选项</p>
+  <p style="color:#888">所有尺寸单位 px = Android dp；字号 px = sp。权威数值见 <code>spec.md</code> 与 <code>tokens.json</code>。</p>`;
+}
+init();
+</script>
+</body>
+</html>

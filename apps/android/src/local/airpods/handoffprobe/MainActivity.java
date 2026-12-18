@@ -28,10 +28,11 @@ public class MainActivity extends Activity {
     private static final String TAG = "LinkPods";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayList<BluetoothDevice> devices = new ArrayList<>();
+    private final ArrayList<LinkPodsUi.DeviceOption> deviceOptions = new ArrayList<>();
+    private int selectedIndex = -1;
     private BluetoothAdapter adapter;
     private SamsungAudioMonitor localAudioMonitor;
     private BleBatteryScanner bleBatteryScanner;
-    private Spinner picker;
     private TextView status;
     private TextView output;
     private volatile boolean destroyed;
@@ -90,8 +91,7 @@ public class MainActivity extends Activity {
             }
         }
         syncWithRunningService(restoredTarget == null);
-        picker = new Spinner(this);
-        ui = new LinkPodsUi(this, picker, new LinkPodsUi.Actions() {
+        ui = new LinkPodsUi(this, null, new LinkPodsUi.Actions() {
             @Override public void openBluetooth() { startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); }
             @Override public void requestNearby() {
                 if (!hasPermission()) requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 1);
@@ -104,19 +104,21 @@ public class MainActivity extends Activity {
                 else if (!notificationsEnabled())
                     startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
-                else android.widget.Toast.makeText(MainActivity.this, "服务通知权限已允许", android.widget.Toast.LENGTH_SHORT).show();
+                else showUiNotice("通知权限已开启");
             }
             @Override public void refreshDevices() {
                 initialize(); refreshStatus();
                 BluetoothDevice target=hasPermission()?selected():null;
                 boolean requested=target!=null && HandoffService.refreshEarbudState(target.getAddress());
                 log(requested?"已请求刷新耳机设置与电量，等待耳机回报。":"控制通道未就绪，无法刷新耳机设置与电量。");
+                showUiNotice(requested ? "已刷新耳机状态" : "已刷新已配对设备");
                 refreshControls();
             }
             @Override public void connectEarbuds() { startControlOnly(); }
             @Override public void enableHandoff() { startAutomatic(); }
             @Override public void disableHandoff() { MainActivity.this.disableHandoff(); }
             @Override public void manualHandoff() { requestManualHandoff(); }
+            @Override public void manualYield() { requestManualYield(); }
             @Override public void stopConnection() { stopSession(); }
             @Override public void stopHandoff() { stopSession(); }
             @Override public void checkEnvironment() { prepareEnvironment(false); }
@@ -131,6 +133,20 @@ public class MainActivity extends Activity {
             @Override public void runPrimaryAction(StatusSummary.PrimaryAction action) { executePrimaryAction(action); }
             @Override public boolean isBleBatteryEnabled() { return bleBatteryEnabled(); }
             @Override public void setBleBatteryEnabled(boolean enabled) { toggleBleBattery(enabled); }
+            @Override public java.util.List<LinkPodsUi.DeviceOption> bondedDevices() {
+                return new ArrayList<>(deviceOptions);
+            }
+            @Override public int selectedDeviceIndex() { return selectedIndex; }
+            @Override public void selectDevice(int index) {
+                if (index < 0 || index >= devices.size()) return;
+                selectedIndex = index;
+                BluetoothDevice currentTarget = hasPermission() ? selected() : null;
+                if (localAudioMonitor != null && localAudioMonitor.isStarted()) {
+                    localAudioMonitor.setTargetAddress(currentTarget == null ? "" : currentTarget.getAddress());
+                }
+                refreshStatus();
+                refreshControls();
+            }
         }, state == null ? null : state.getString("ui_page"));
         status=ui.environmentStatus; output=ui.logOutput;
         localAudioMonitor = new SamsungAudioMonitor(this, handler, audioMonitorListener);
@@ -142,16 +158,6 @@ public class MainActivity extends Activity {
             backCallback=()->{if(ui==null || !ui.back())finish();};
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,backCallback);
         }
-        picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(android.widget.AdapterView<?> parent,View view,int position,long id) {
-                BluetoothDevice currentTarget = hasPermission() ? selected() : null;
-                if (localAudioMonitor != null && localAudioMonitor.isStarted()) {
-                    localAudioMonitor.setTargetAddress(currentTarget == null ? "" : currentTarget.getAddress());
-                }
-                refreshStatus(); refreshControls();
-            }
-            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { refreshControls(); }
-        });
         log("系统：" + Build.MODEL + " / Android " + Build.VERSION.RELEASE + " / targetSdk=" + getApplicationInfo().targetSdkVersion);
         initialize(); syncLocalAudioMonitor(); refreshControls();
     }
@@ -228,28 +234,53 @@ public class MainActivity extends Activity {
                 BluetoothAutoStartReceiver.isAutoStartSuppressed());
     }
 
+    private void showUiNotice(String text) {
+        if (ui != null) ui.showNotice(text);
+    }
+
     private void requestManualHandoff() {
         String notice;
+        String userNotice;
         if (!hasPermission()) {
             notice = "缺少附近设备权限，请先授予附近设备权限。";
+            userNotice = "请先允许附近设备权限";
         } else {
             BluetoothDevice target = selected();
             if (target == null) {
                 notice = "未选择耳机，请先在设置中选择目标耳机。";
+                userNotice = "请先选择你的 AirPods";
             } else if (!HandoffService.isRunning()) {
                 notice = "控制服务未运行，请先连接当前耳机并启用自动交接。";
+                userNotice = "请先连接耳机";
             } else if (!target.getAddress().equalsIgnoreCase(HandoffService.activeTarget())) {
                 notice = "当前服务连接的是其他耳机，请重新连接当前选中的耳机。";
+                userNotice = "请重新连接当前选中的耳机";
             } else if (HandoffService.currentMode() != SessionMode.AUTO_HANDOFF) {
                 notice = "当前处于纯控制模式，请先启用自动交接。";
+                userNotice = "请先开启自动切换设备";
             } else if (HandoffService.manualHandoff(target.getAddress())) {
                 notice = "已发起手动切换到此耳机，请按实际出声确认。";
+                userNotice = "正在切到本机";
             } else {
                 notice = "控制通道尚未就绪，请稍候或重新连接。";
+                userNotice = "正在连接耳机，请稍候重试";
             }
         }
         log(notice);
-        android.widget.Toast.makeText(MainActivity.this, notice, android.widget.Toast.LENGTH_SHORT).show();
+        showUiNotice(userNotice);
+        refreshStatus();
+        refreshControls();
+    }
+
+    private void requestManualYield() {
+        BluetoothDevice target = selected();
+        if (target == null) {
+            showUiNotice("请先选择你的 AirPods");
+            return;
+        }
+        boolean yielded = HandoffService.manualYield(target.getAddress());
+        log(yielded ? "已手动暂停本机并让出耳机。" : "当前无法让出耳机音频。");
+        showUiNotice(yielded ? "已交给其他设备" : "当前无法切换，请稍候重试");
         refreshStatus();
         refreshControls();
     }
@@ -261,7 +292,7 @@ public class MainActivity extends Activity {
                 if (Build.VERSION.SDK_INT >= 31) requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 1);
                 break;
             case SELECT_DEVICE:
-                if (ui != null) ui.show(LinkPodsUi.SETTINGS);
+                if (ui != null) ui.openDevicePicker();
                 break;
             case START_CONTROL:
                 startControlOnly();
@@ -270,7 +301,7 @@ public class MainActivity extends Activity {
                 startAutomatic();
                 break;
             case PREPARE_BRIDGE:
-                prepareEnvironment(true, false);
+                if (ui != null) ui.openDeveloperBridge();
                 break;
             case GRANT_NOTIFICATION_ACCESS:
                 startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
@@ -279,16 +310,10 @@ public class MainActivity extends Activity {
                 requestManualHandoff();
                 break;
             case MANUAL_YIELD:
-                if (selected() != null) {
-                    boolean yielded = HandoffService.manualYield(selected().getAddress());
-                    android.widget.Toast.makeText(MainActivity.this,
-                            yielded ? "已暂停本机并让出耳机" : "当前无法让出音频", android.widget.Toast.LENGTH_SHORT).show();
-                    refreshStatus();
-                    refreshControls();
-                }
+                requestManualYield();
                 break;
             case OPEN_APP:
-                if (ui != null) ui.show(LinkPodsUi.CONNECTION);
+                if (ui != null) ui.show(LinkPodsUi.HOME);
                 break;
             default:
                 break;
@@ -303,7 +328,7 @@ public class MainActivity extends Activity {
         try {
             StatusSummary.PrimaryAction action = StatusSummary.PrimaryAction.valueOf(raw);
             executePrimaryAction(action == StatusSummary.PrimaryAction.PREPARE_BRIDGE
-                    ? StatusSummary.PrimaryAction.OPEN_APP : action);
+                    ? StatusSummary.PrimaryAction.PREPARE_BRIDGE : action);
         } catch (IllegalArgumentException ignored) {}
     }
 
@@ -413,34 +438,42 @@ public class MainActivity extends Activity {
             String previous = selected() == null ? (restoredTarget != null ? restoredTarget : savedConfig == null ? null : savedConfig.target) : selected().getAddress();
             restoredTarget=null;
             devices.clear();
-            ArrayList<String> labels = new ArrayList<>();
-            int chosen = 0;
+            deviceOptions.clear();
+            ArrayList<BluetoothDevice> airpodsFirst = new ArrayList<>();
+            ArrayList<BluetoothDevice> others = new ArrayList<>();
+            for (BluetoothDevice device : adapter.getBondedDevices()) {
+                String name = device.getName() == null ? "未命名设备" : device.getName();
+                boolean isAirPods = hasAirPodsUuid(device) || name.toLowerCase(Locale.ROOT).contains("airpod");
+                if (isAirPods) airpodsFirst.add(device);
+                else others.add(device);
+            }
+            devices.addAll(airpodsFirst);
+            devices.addAll(others);
+
+            int chosen = devices.isEmpty() ? -1 : 0;
             int uuidMatch = -1;
             int nameMatch = -1;
             int previousMatch = -1;
-            for (BluetoothDevice device : adapter.getBondedDevices()) {
+            for (int index = 0; index < devices.size(); index++) {
+                BluetoothDevice device = devices.get(index);
                 String name = device.getName() == null ? "未命名设备" : device.getName();
-                int index = devices.size();
+                boolean uuid = hasAirPodsUuid(device);
+                boolean isAirPods = uuid || name.toLowerCase(Locale.ROOT).contains("airpod");
+                deviceOptions.add(new LinkPodsUi.DeviceOption(
+                        name, isAirPods ? "AirPods · 已配对" : "已配对蓝牙设备", device.getAddress(), isAirPods));
                 if (previous != null && device.getAddress().equalsIgnoreCase(previous)) {
                     previousMatch = index;
                 } else if (previous == null) {
-                    if (uuidMatch < 0 && hasAirPodsUuid(device)) uuidMatch = index;
+                    if (uuidMatch < 0 && uuid) uuidMatch = index;
                     if (nameMatch < 0 && name.toLowerCase(Locale.ROOT).contains("airpod")) nameMatch = index;
                 }
-                devices.add(device);
-                labels.add(name);
             }
             if (previousMatch >= 0) chosen = previousMatch;
             else if (uuidMatch >= 0) chosen = uuidMatch;
             else if (nameMatch >= 0) chosen = nameMatch;
-            ArrayAdapter<String> list = ui != null
-                    ? ui.deviceAdapter(labels)
-                    : new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, labels);
-            if (ui == null) list.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-            picker.setAdapter(list);
-            if (!devices.isEmpty()) picker.setSelection(chosen);
+            selectedIndex = chosen;
             syncLocalAudioMonitor();
-            log("已读取配对设备；请核对下拉列表中的 AirPods。");
+            log("已读取已配对设备（共 " + devices.size() + " 台）。");
             refreshStatus();
         } catch (Exception error) { failure("初始化", error); }
     }
@@ -462,9 +495,7 @@ public class MainActivity extends Activity {
     }
 
     private BluetoothDevice selected() {
-        if (picker == null) return null;
-        int index = picker.getSelectedItemPosition();
-        return index >= 0 && index < devices.size() ? devices.get(index) : null;
+        return selectedIndex >= 0 && selectedIndex < devices.size() ? devices.get(selectedIndex) : null;
     }
 
     private void refreshStatus() {
