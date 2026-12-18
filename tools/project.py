@@ -78,7 +78,8 @@ def snapshot(root, release_id, source_name, apk):
             continue
         if file.is_symlink():
             raise ValueError(f'symlink in source: {relative}')
-        if file.is_file() and (file.suffix.lower() in SOURCE_EXTENSIONS or file.name == 'LICENSE'):
+        raw_model = relative.parent == Path('res/raw') and file.suffix in {'.obj', '.glsl'}
+        if file.is_file() and (file.suffix.lower() in SOURCE_EXTENSIONS or file.name == 'LICENSE' or raw_model):
             selected.append(file)
     if not selected:
         raise ValueError('empty source snapshot')

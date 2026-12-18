@@ -19,50 +19,50 @@ public final class StatusSummaryPolicy {
         if (!hasBluetoothPermission) {
             return new StatusSummary(
                     StatusSummary.Level.UNAVAILABLE,
-                    "缺少附近设备权限",
-                    "请授予蓝牙与附近设备权限，否则无法检测耳机或启动控制会话。",
+                    "需要“附近设备”权限",
+                    "允许附近设备权限后，才能找到并连接你的 AirPods。",
                     StatusSummary.PrimaryAction.GRANT_BLUETOOTH_PERMISSION);
         }
         if (!targetSelected) {
             return new StatusSummary(
                     StatusSummary.Level.UNAVAILABLE,
-                    "尚未选择目标耳机",
-                    "请在设置中选择一副已配对的 AirPods。",
+                    "尚未选择耳机",
+                    "请先选择一副已在系统蓝牙里配对的 AirPods。",
                     StatusSummary.PrimaryAction.SELECT_DEVICE);
         }
         if (session == null || !session.serviceRunning) {
             return new StatusSummary(
                     StatusSummary.Level.UNAVAILABLE,
-                    "控制服务未运行",
-                    "点击连接耳机以建立 AACP 控制会话。",
+                    "未连接",
+                    "连接后可查看电量、切换噪声控制并开启自动切换设备。",
                     StatusSummary.PrimaryAction.START_CONTROL);
         }
         if (!session.channelReady) {
             if (session.mode == SessionMode.AUTO_HANDOFF && session.fallbackEnabled) {
                 if (!hasNotificationPermission) {
                     return new StatusSummary(StatusSummary.Level.ATTENTION, "免 Root 交接需要媒体监听权限",
-                            "允许通知使用权后，才能响应播放和暂停。", StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
+                            "允许通知使用权后，本机播放与暂停时才能自动切换耳机。", StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
                 }
                 boolean disconnected = audio != null && audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED;
-                String route = audio == null ? "本机音频状态未知" :
-                        SamsungAudioPolicy.isTargetOutputConfirmed(audio) ? "系统报告目标耳机为输出" :
-                        disconnected ? "等待本机播放" : "目标输出尚未确认";
-                return new StatusSummary(StatusSummary.Level.ATTENTION, "免 Root 交接实验 · " + route,
-                        "耳机控制通道未就绪；暂停后按设定时长自动让出，或点按钮立即让出。",
+                String route = audio == null ? "声音去向未知" :
+                        SamsungAudioPolicy.isTargetOutputConfirmed(audio) ? "声音在本机" :
+                        disconnected ? "等待本机播放" : "声音可能在其他设备";
+                return new StatusSummary(StatusSummary.Level.ATTENTION, "兼容模式 · " + route,
+                        "当前暂不可读取电量与降噪；本机播放时会自动连上耳机，暂停后自动交给其他设备。",
                         disconnected ? StatusSummary.PrimaryAction.MANUAL_HANDOFF : StatusSummary.PrimaryAction.MANUAL_YIELD);
             }
             if (bridgeRequired) {
                 return new StatusSummary(
                         StatusSummary.Level.UNAVAILABLE,
-                        "直连不可用，需准备兼容桥接",
-                        "请打开应用查看兼容桥接方案并显式确认后启用。",
+                        "此设备需要额外的兼容设置",
+                        "当前系统暂不支持直接连接耳机控制，请先查看兼容方案说明。",
                         StatusSummary.PrimaryAction.PREPARE_BRIDGE);
             }
-            String desc = session.controlDescription.isEmpty() ? "控制会话连接中" : session.controlDescription;
+            String desc = session.controlDescription.isEmpty() ? "正在连接耳机…" : session.controlDescription;
             return new StatusSummary(
                     StatusSummary.Level.UNAVAILABLE,
                     desc,
-                    "控制会话尚未就绪，暂不可读取电量或切换降噪。",
+                    "正在与耳机建立连接，通常几秒内完成。",
                     StatusSummary.PrimaryAction.OPEN_APP);
         }
 
@@ -71,49 +71,49 @@ public final class StatusSummaryPolicy {
                 return new StatusSummary(
                         StatusSummary.Level.ATTENTION,
                         "自动交接需要媒体监听权限",
-                        "控制会话已就绪，但缺少通知读取权限，无法随播放自动交接。",
+                        "耳机已连接，可查看电量和切降噪；允许通知使用权后即可随播放自动切换设备。",
                         StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
             }
             if (!session.handoffNotice.isEmpty()) {
                 return new StatusSummary(
                         StatusSummary.Level.ATTENTION,
                         session.handoffNotice,
-                        "当前未能由系统确认目标输出，可使用手动切换到此耳机。",
+                        "当前声音尚未切到这副耳机，可点下方按钮切到本机。",
                         StatusSummary.PrimaryAction.MANUAL_HANDOFF);
             }
             if (session.audioYielded && (audio == null || audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED)) {
                 return new StatusSummary(
                         StatusSummary.Level.NORMAL,
-                        "音频已让出，对端状态未知",
-                        "控制会话保持就绪；本机播放将自动切回，也可点击手动切换。如需本机外放请切为纯控制模式。",
+                        "已让出给其他设备",
+                        "本机开始播放时会自动切回，也可以随时手动切到本机。",
                         StatusSummary.PrimaryAction.MANUAL_HANDOFF);
             }
             if (session.audioYieldPending || session.audioYielded) {
                 return new StatusSummary(
                         StatusSummary.Level.ATTENTION,
-                        "正在让出音频（等待系统断开）",
-                        "系统音频尚未断开，若仍由本机出声可点击手动切换或稍候。",
+                        "正在交给其他设备…",
+                        "等待系统释放蓝牙音频，稍等片刻即可。",
                         StatusSummary.PrimaryAction.MANUAL_HANDOFF);
             }
             if (audio != null && !SamsungAudioPolicy.isTargetOutputConfirmed(audio)) {
                 return new StatusSummary(
                         StatusSummary.Level.ATTENTION,
-                        "未确认为当前音频输出",
-                        "控制会话已就绪；如声音仍在其他设备，可点击手动切换。",
+                        "声音可能还在其他设备",
+                        "耳机已连接；如果声音没有从这副耳机出来，可以手动切到本机。",
                         StatusSummary.PrimaryAction.MANUAL_HANDOFF);
             }
             return new StatusSummary(
                     StatusSummary.Level.NORMAL,
-                    "自动交接运行中",
-                    "控制会话就绪，音频将随本机媒体播放自动交接。",
+                    "声音在本机",
+                    "耳机已连接。本机开始播放时会自动切过来，暂停一会儿后会交回其他设备。",
                     StatusSummary.PrimaryAction.NONE);
         }
 
         boolean a2dpConnected = audio != null && audio.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED;
-        String headline = a2dpConnected ? "仅控制已连接" : "仅控制（本机未连音频）";
+        String headline = a2dpConnected ? "已连接" : "已连接 · 声音在其他设备";
         String detail = a2dpConnected
-                ? "当前处于纯控制模式（CONTROL_ONLY），支持电量和降噪控制。"
-                : "当前处于纯控制模式（CONTROL_ONLY），仅维持控制会话，不干扰其他设备播放。";
+                ? "当前可查看电量和调整降噪，自动切换设备已关闭。"
+                : "耳机已连接，可调整降噪；当前不干扰其他设备播放。";
         return new StatusSummary(
                 StatusSummary.Level.NORMAL,
                 headline,

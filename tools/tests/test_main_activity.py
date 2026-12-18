@@ -343,24 +343,38 @@ public class AudioDeviceInfo {
     PACKAGE + 'LinkPodsUi.java': '''package local.airpods.handoffprobe;
 import android.app.Activity;import android.widget.*;
 final class LinkPodsUi {
- static final String HOME="设备",CONNECTION="连接与诊断",SETTINGS="设置与日志";
+ static final String HOME="home",EARBUD="earbud",SETTINGS="settings",DEVELOPER="developer";
+ static final class DeviceOption {
+  final String name,subtitle,address;final boolean isAirPods;
+  DeviceOption(String name,String subtitle,String address,boolean isAirPods){
+   this.name=name;this.subtitle=subtitle;this.address=address;this.isAirPods=isAirPods;
+  }
+ }
  interface Actions {
   void openBluetooth();void requestNearby();void openMediaAccess();void requestNotifications();
   void refreshDevices();void connectEarbuds();void enableHandoff();void disableHandoff();void manualHandoff();
   void stopConnection();void stopHandoff();void checkEnvironment();void prepareBridge();
   boolean setSetting(int id,int value);String deviceName();String connectionStatus();
   void runPrimaryAction(StatusSummary.PrimaryAction action);
+  default void manualYield(){}
   default boolean isBleBatteryEnabled(){return false;}
   default void setBleBatteryEnabled(boolean enabled){}
+  default java.util.List<DeviceOption> bondedDevices(){return java.util.Collections.emptyList();}
+  default int selectedDeviceIndex(){return -1;}
+  default void selectDevice(int index){}
  }
  final TextView environmentStatus,logOutput;
  final Actions actions;
  boolean lastNotifGranted;
+ String lastNotice;
  LinkPodsUi(Activity a,Spinner p,Actions actions,String page){
   this.actions=actions;this.environmentStatus=new TextView(a);this.logOutput=new TextView(a);
  }
- String page(){return "设备";}
+ String page(){return HOME;}
  void show(String page){}
+ void openDevicePicker(){}
+ void openDeveloperBridge(){}
+ void showNotice(String text){this.lastNotice=text;}
  boolean back(){return false;}
  ArrayAdapter<String> deviceAdapter(java.util.List<String> labels){return new ArrayAdapter<>(null,0,labels);}
  void bind(EarbudSnapshot s,String a,SessionStatus st){}
@@ -480,7 +494,7 @@ public class MainActivityTest {
 
   // Scenario 3: Foreign target selected (no active session for it) defaults bridge preparation to CONTROL_ONLY.
   MainActivity otherSelected=createActivity(null);
-  ((android.widget.Spinner)get(otherSelected,"picker")).setSelection(1);
+  ((LinkPodsUi)get(otherSelected,"ui")).actions.selectDevice(1);
   ((LinkPodsUi)get(otherSelected,"ui")).actions.prepareBridge();
   expect(otherSelected.startedServices.size()==1&&"CONTROL_ONLY".equals(otherSelected.startedServices.get(0).getStringExtra(HandoffService.EXTRA_SESSION_MODE)),
    "inactive target defaults bridge preparation to CONTROL_ONLY");
@@ -507,7 +521,7 @@ public class MainActivityTest {
   MainActivity recovered=createActivity(null);
   expect(recovered.startedServices.isEmpty(),"reopening activity never calls startForegroundService");
   expect(get(recovered,"requestedMode")==SessionMode.AUTO_HANDOFF,"fresh reopen syncs AUTO_HANDOFF from running service");
-  expect(((android.widget.Spinner)get(recovered,"picker")).getSelectedItemPosition()==1,
+  expect(((LinkPodsUi)get(recovered,"ui")).actions.selectedDeviceIndex()==1,
    "fresh reopen selects active service target OTHER in picker");
   SamsungAudioMonitor recoveredMonitor=(SamsungAudioMonitor)get(recovered,"localAudioMonitor");
   expect(!recoveredMonitor.isStarted(),"localAudioMonitor stays stopped while HandoffService monitor is active");
@@ -573,20 +587,20 @@ public class MainActivityTest {
    createActivity(api32Disabled,null);
    LinkPodsUi api32Ui=(LinkPodsUi)get(api32Disabled,"ui");
    expect(!api32Ui.lastNotifGranted,"API 32 must report notifications ungranted when areNotificationsEnabled is false");
-   Toast.lastText=null;
+   api32Ui.lastNotice=null;
    api32Ui.actions.requestNotifications();
    expect(api32Disabled.requestedPermissions.isEmpty(),"API 32 does not request POST_NOTIFICATIONS");
    expect(api32Disabled.startedActivities.size()==1
     && Settings.ACTION_APP_NOTIFICATION_SETTINGS.equals(api32Disabled.startedActivities.get(0).getAction())
     && "lp.pods".equals(api32Disabled.startedActivities.get(0).getStringExtra(Settings.EXTRA_APP_PACKAGE)),
     "API 32 with disabled notifications opens app notification settings");
-   expect(Toast.lastText==null,"API 32 with disabled notifications does not toast allowed");
+   expect(api32Ui.lastNotice==null,"API 32 with disabled notifications does not show allowed notice");
    api32Nm.notificationsEnabled=true;
    api32Disabled.onStart();
    expect(api32Ui.lastNotifGranted,"API 32 reports notifications granted once areNotificationsEnabled is true");
    api32Ui.actions.requestNotifications();
-   expect("服务通知权限已允许".equals(Toast.lastText)&&api32Disabled.startedActivities.size()==1,
-    "API 32 with enabled notifications shows allowed toast without relaunching settings");
+   expect("通知权限已开启".equals(api32Ui.lastNotice)&&api32Disabled.startedActivities.size()==1,
+    "API 32 with enabled notifications shows allowed notice without relaunching settings");
    api32Disabled.onDestroy();
 
    // API 33+ with POST_NOTIFICATIONS granted yet system notifications disabled: reports false and opens settings.
@@ -598,14 +612,14 @@ public class MainActivityTest {
    createActivity(api36SysDisabled,null);
    LinkPodsUi api36Ui=(LinkPodsUi)get(api36SysDisabled,"ui");
    expect(!api36Ui.lastNotifGranted,"API 33+ must report ungranted when areNotificationsEnabled is false");
-   Toast.lastText=null;
+   api36Ui.lastNotice=null;
    api36Ui.actions.requestNotifications();
    expect(api36SysDisabled.requestedPermissions.isEmpty(),"API 33+ skips runtime prompt when POST_NOTIFICATIONS is already granted");
    expect(api36SysDisabled.startedActivities.size()==1
     && Settings.ACTION_APP_NOTIFICATION_SETTINGS.equals(api36SysDisabled.startedActivities.get(0).getAction())
     && "lp.pods".equals(api36SysDisabled.startedActivities.get(0).getStringExtra(Settings.EXTRA_APP_PACKAGE)),
     "API 33+ with system-disabled notifications opens app notification settings");
-   expect(Toast.lastText==null,"API 33+ with system-disabled notifications does not toast allowed");
+   expect(api36Ui.lastNotice==null,"API 33+ with system-disabled notifications does not show allowed notice");
    api36SysDisabled.onDestroy();
 
    // API 33+ with POST_NOTIFICATIONS ungranted still requests runtime permission first.
@@ -614,13 +628,13 @@ public class MainActivityTest {
    createActivity(api36RuntimeDenied,null);
    LinkPodsUi api36DeniedUi=(LinkPodsUi)get(api36RuntimeDenied,"ui");
    expect(!api36DeniedUi.lastNotifGranted,"API 33+ reports ungranted when POST_NOTIFICATIONS is denied");
-   Toast.lastText=null;
+   api36DeniedUi.lastNotice=null;
    api36DeniedUi.actions.requestNotifications();
    expect(api36RuntimeDenied.requestedPermissions.size()==1
     && Manifest.permission.POST_NOTIFICATIONS.equals(api36RuntimeDenied.requestedPermissions.get(0)[0]),
     "API 33+ requests POST_NOTIFICATIONS when runtime permission is ungranted");
-   expect(api36RuntimeDenied.startedActivities.isEmpty()&&Toast.lastText==null,
-    "API 33+ runtime request does not fall back to settings or allowed toast");
+   expect(api36RuntimeDenied.startedActivities.isEmpty()&&api36DeniedUi.lastNotice==null,
+    "API 33+ runtime request does not fall back to settings or allowed notice");
    api36RuntimeDenied.onDestroy();
   } finally {
    Build.VERSION.SDK_INT=savedSdk;
@@ -636,8 +650,8 @@ public class MainActivityTest {
    uuidPicker.services.put(BluetoothManager.class,new BluetoothManager());
    uuidPicker.services.put(NotificationManager.class,new NotificationManager());
    createActivity(uuidPicker,null);
-   android.widget.Spinner uuidSpinner=(android.widget.Spinner)get(uuidPicker,"picker");
-   expect(uuidSpinner.getSelectedItemPosition()==1,
+   LinkPodsUi uuidUi=(LinkPodsUi)get(uuidPicker,"ui");
+   expect(uuidUi.actions.selectedDeviceIndex()==1,
     "AAP SDP UUID auto-selects renamed AirPods ahead of name-only device");
    uuidPicker.onDestroy();
   } finally {

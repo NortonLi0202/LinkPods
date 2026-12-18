@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="pod3d_earbuds_scale" type="dimen" format="float">0.79</item>
+</resources>

@@ -1,4 +1,10 @@
-param([string]$SdkPath = 'D:\AndroidDevTools\android-sdk')
+param(
+    [string]$SdkPath = 'D:\AndroidDevTools\android-sdk',
+    [switch]$Local3D,
+    [string]$RawOverlayDir = '',
+    [string]$EarbudsScale = '',
+    [string]$OutputApkName = ''
+)
 $ErrorActionPreference = 'Stop'
 $probeRoot = $PSScriptRoot
 $probeProject = [IO.Path]::GetFullPath((Join-Path $probeRoot '..\..'))
@@ -40,8 +46,41 @@ Invoke-ProbeTool (Join-Path $probeTools 'd8.bat') @('--lib',$probeAndroid,'--min
 $probeUnsigned = Join-Path $probeBuild 'unsigned.apk'
 $probeResources = Join-Path $probePayload 'compiled-res'
 New-Item -ItemType Directory -Path $probeResources | Out-Null
+$probeResDir = Join-Path $probeRoot 'res'
+if ($Local3D -and !$RawOverlayDir) {
+    $RawOverlayDir = Join-Path $probeProject '.local\pod3d\ar-res\raw'
+    if (!$EarbudsScale) { $EarbudsScale = '0.825' }
+    if (!$OutputApkName) { $OutputApkName = 'LinkPods-v1.3-local-3D.apk' }
+}
+if ($RawOverlayDir) {
+    $resolvedOverlay = [IO.Path]::GetFullPath($RawOverlayDir)
+    $requiredRaw = @('earbuds.obj','case.obj','pod_vertex.glsl','pod_fragment.glsl')
+    foreach ($rf in $requiredRaw) {
+        if (!(Test-Path -LiteralPath (Join-Path $resolvedOverlay $rf))) {
+            throw "Missing required 3D overlay file: $(Join-Path $resolvedOverlay $rf)"
+        }
+    }
+    $mergedRes = Join-Path $probePayload 'res-merged'
+    Copy-Item -LiteralPath $probeResDir -Destination $mergedRes -Recurse
+    $mergedRaw = Join-Path $mergedRes 'raw'
+    New-Item -ItemType Directory -Force -Path $mergedRaw | Out-Null
+    foreach ($rf in $requiredRaw) {
+        Copy-Item -LiteralPath (Join-Path $resolvedOverlay $rf) -Destination (Join-Path $mergedRaw $rf) -Force
+    }
+    if ($EarbudsScale) {
+        $scaleXml = @"
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="pod3d_earbuds_scale" type="dimen" format="float">$EarbudsScale</item>
+</resources>
+"@
+        Set-Content -LiteralPath (Join-Path $mergedRes 'values\pod3d_config.xml') -Value $scaleXml -Encoding UTF8
+    }
+    $probeResDir = $mergedRes
+    Write-Host "Using 3D raw overlay: $resolvedOverlay (earbuds scale=${EarbudsScale})"
+}
 # Windows aapt2 crashes on zip output for this resource set; flat directory output works.
-Invoke-ProbeTool (Join-Path $probeTools 'aapt2.exe') @('compile','--dir',(Join-Path $probeRoot 'res'),'-o',$probeResources)
+Invoke-ProbeTool (Join-Path $probeTools 'aapt2.exe') @('compile','--dir',$probeResDir,'-o',$probeResources)
 $probeResourceFiles = @(Get-ChildItem -LiteralPath $probeResources -Filter '*.flat' -File | Sort-Object Name | Select-Object -ExpandProperty FullName)
 if (!$probeResourceFiles.Count) { throw 'No compiled Android resources' }
 Invoke-ProbeTool (Join-Path $probeTools 'aapt2.exe') (@('link','-I',$probeAndroid,'--manifest',$probeManifest,'-o',$probeUnsigned) + $probeResourceFiles)
@@ -75,7 +114,7 @@ try {
 } finally { $probeZip.Dispose() }
 $probeAligned = Join-Path $probeBuild 'aligned.apk'
 Invoke-ProbeTool (Join-Path $probeTools 'zipalign.exe') @('-f','-p','4',$probeUnsigned,$probeAligned)
-$probeApk = Join-Path $probeBuild 'LinkPods-v1.3.apk'
+$probeApk = Join-Path $probeBuild $(if ($OutputApkName) { $OutputApkName } else { 'LinkPods-v1.3.apk' })
 $probeOldStorePass=$env:LINKPODS_STORE_PASSWORD
 $probeOldKeyPass=$env:LINKPODS_KEY_PASSWORD
 try {
