@@ -69,6 +69,8 @@ public final class HandoffService extends Service {
     private final PeerRoutingPolicy peerPolicy = new PeerRoutingPolicy();
     private DeviceConfig deviceConfig;
     private String peerMac = "";
+    private List<String> connectedHosts; // null until the first complete report in this session
+    private volatile long peerGeneration;
     private boolean nativeBackendReady;
     private final ConnectionPolicy connection = new ConnectionPolicy();
     private java.util.concurrent.Future<?> bridgePreparation;
@@ -1158,6 +1160,8 @@ public final class HandoffService extends Service {
             cleanupOwnedBridge();
             log("CONNECTION " + connection.snapshot(address).description);return;
         }
+        connectedHosts = null;
+        peerMac = deviceConfig.peer;
         peers.clear();
         peerPolicy.reset();
         lastMediaState = null;
@@ -1207,7 +1211,8 @@ public final class HandoffService extends Service {
         }
         SmartRouting.Message message = RoutingPackets.header(data, data.length, 0x11)
                 ? SmartRouting.decode(data) : null;
-        if (mode.allowsRouting() && message != null && !peerMac.isEmpty() && peerMac.equalsIgnoreCase(message.sender)) {
+        if (mode.allowsRouting() && message != null && peerMac.equalsIgnoreCase(message.sender)
+                && (connectedHosts == null || connectedHosts.contains(message.sender))) {
             boolean localActive = !audioLink.isYielded() && !inCallAudioMode()
                 && (Boolean.TRUE.equals(owns) || audioLink.isWanted()
                     || (sourceType != 0 && selfMac.equalsIgnoreCase(sourceMac)));
@@ -1217,17 +1222,14 @@ public final class HandoffService extends Service {
             else if (Boolean.TRUE.equals(message.fields.get("audioRoutingSetOwnershipToFalse")))
                 log("IGNORE remote-retry-without-new-peer-play");
         }
-        List<String> freshPeers = RoutingPackets.connectedDevices(data,data.length);
-        boolean completePeers = RoutingPackets.header(data,data.length,0x2e) && data.length>=9
-            && data.length>=9+(data[8]&255)*8;
-        if (deviceConfig != null && peerMac.isEmpty()) peerMac = DeviceConfig.choosePeer(freshPeers, deviceConfig, completePeers);
-        if (completePeers) peers.retainAll(freshPeers);
-        for (String peer : freshPeers) {
-            if (peerMac.isEmpty() || !peerMac.equalsIgnoreCase(peer)) continue;
-            if (!peer.equalsIgnoreCase(selfMac) && peers.add(peer)) {
-                log("REMOTE_PEER discovered");
-                announcePeers();
+        if (deviceConfig != null && RoutingPackets.header(data,data.length,0x2e)
+                && data.length >= 9 && data.length >= 9 + (data[8] & 255) * 8) {
+            connectedHosts = RoutingPackets.connectedDevices(data, data.length);
+            // Keep an active selection across list reorderings. Never guess between hosts.
+            if (!connectedHosts.contains(peerMac)) {
+                selectPeer(DeviceConfig.choosePeer(connectedHosts, deviceConfig));
             }
+            if (connectedHosts.contains(peerMac) && peers.add(peerMac)) announcePeers();
         }
         if (RoutingPackets.header(data, data.length, 0x0e) && data.length >= 13) {
             sourceMac = RoutingPackets.audioSourceMac(data);
@@ -1252,18 +1254,11 @@ public final class HandoffService extends Service {
                 cancelPendingRemoteRelease();
                 return;
             }
-            if (peerMac.isEmpty()) {
-                if (!hasLocalIdentity) {
-                    log("AUDIO_SOURCE peer-learning skipped: local identity unknown");
-                    cancelPendingRemoteRelease();
-                    return;
-                }
-                peerMac = sourceMac;
-            }
-            if (!peerMac.equalsIgnoreCase(sourceMac)) {
+            if (!acceptPeerSource(sourceMac)) {
                 cancelPendingRemoteRelease();
                 return;
             }
+            if (!peerMac.equalsIgnoreCase(sourceMac)) selectPeer(sourceMac);
             lastActiveSourceMac = sourceMac;
             boolean discoveredPeer = peers.add(sourceMac);
             if (keepLocal && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()) {
@@ -1281,6 +1276,30 @@ public final class HandoffService extends Service {
             if (discoveredPeer) finishPendingTake("audio-source-peer");
             scheduleRemoteSourceRelease(sourceMac);
         }
+    }
+
+    private boolean acceptPeerSource(String source) {
+        if (connectedHosts != null && !connectedHosts.contains(source)) return false;
+        if (peerMac.equalsIgnoreCase(source)) return true;
+        if (deviceConfig == null || !deviceConfig.peer.isEmpty()) return false;
+        // Without a complete list, allow initial discovery but never replace a known host.
+        if (connectedHosts == null && !peerMac.isEmpty()) return false;
+        return !DeviceConfig.choosePeer(java.util.Collections.singleton(source), deviceConfig).isEmpty();
+    }
+
+    private void selectPeer(String next) {
+        if (peerMac.equals(next) && peers.isEmpty()) return;
+        ++peerGeneration;
+        cancelPendingRemoteRelease();
+        if (!peerMac.isEmpty() && peerMac.equalsIgnoreCase(sourceMac)) {
+            sourceMac = null;
+            sourceType = 0;
+        }
+        if (peerMac.equalsIgnoreCase(lastActiveSourceMac)) lastActiveSourceMac = null;
+        peerMac = next;
+        peers.clear();
+        peerPolicy.reset();
+        lastMediaState = null;
     }
 
     private void clearAudioSource() {
@@ -1349,9 +1368,12 @@ public final class HandoffService extends Service {
         }
         final long routingGeneration=routingModeGeneration;
         final long localYieldGeneration = yieldGeneration;
+        final long selectedPeerGeneration = peerGeneration;
+        final boolean addressed = RoutingPackets.header(data, data.length, 0x10);
         boolean accepted=controlSession.sendPacket(
             data,
             () -> !stopped && current==this && mode.allowsRouting() && routingGeneration==routingModeGeneration
+                && (!addressed || selectedPeerGeneration == peerGeneration)
                 && (!pinOnly || pinGeneration == keepLocalGeneration)
                 && (!cancelOnYield || localYieldGeneration == yieldGeneration),
             sent -> log("SEND " + label + " ok=" + sent));

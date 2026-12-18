@@ -1029,6 +1029,7 @@ public class HandoffLifecycleTest {
    case "takeover-retry-local-source":takeoverRetryClearsOnLocalSource();break;
    case "yielded-connected-take":yieldedConnectedKeepsPendingTake();break;
    case "bridge-cancels-remote-release":bridgeReplacementCancelsRemoteRelease();break;
+   case "peer-switch":peerSwitch();break;
    case "unrelated-audio-source":unrelatedSourcePreservesLocalTakeover();break;
    case "remote-release-while-connecting":remoteReleaseWaitsForConnected();break;
    case "remote-release-access-lost":remoteReleaseRequiresKnownIdle();break;
@@ -1304,7 +1305,9 @@ public class HandoffLifecycleTest {
   int state=STATE_CONNECTED,connects,disconnects;
   boolean disconnectResult=true;
   RuntimeException disconnectError=null;
-  HandoffFixture()throws Exception{
+  HandoffFixture()throws Exception{this(PEER);}
+  HandoffFixture(String peer)throws Exception{
+   start.putExtra("peer_address",peer);
    if(CompanionLink.optIn)state=STATE_DISCONNECTED;
    service=service(manager);
    service.onCreate();
@@ -1544,11 +1547,56 @@ public class HandoffLifecycleTest {
   expect(f.disconnects==1,"fresh source report on the bridge can release A2DP");
   f.service.onDestroy();
  }
+ static byte[] hosts(int... suffixes){
+  byte[] list=Arrays.copyOf(new byte[]{4,0,4,0,0x2e,0,0,0,(byte)suffixes.length},9+8*suffixes.length);
+  int at=9;
+  for(int suffix:suffixes){
+   byte[] mac={(byte)0xaa,(byte)0xbb,(byte)0xcc,(byte)0xdd,(byte)0xee,(byte)suffix};
+   System.arraycopy(mac,0,list,at,6);
+   at+=8;
+  }
+  return list;
+ }
+ static void peerSwitch()throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  AapProbe probe=f.probe;
+  String other="AA:BB:CC:DD:EE:04";
+  probe.listener.packet(hosts(2,3,4));
+  expect("".equals(get(f.service,"peerMac")),"ambiguous hosts need an active source");
+  f.audioSource(probe,3);
+  expect(PEER.equals(get(f.service,"peerMac")),"active phone resolves ambiguity");
+  probe.listener.packet(hosts(4,3,2));
+  probe.listener.packet(Arrays.copyOf(hosts(4,2),17));
+  expect(PEER.equals(get(f.service,"peerMac")),"reordering and truncated lists preserve selection");
+  probe.packets.clear();
+  probe.holdWrites=true;
+  expect(HandoffService.manualHandoff(TARGET),"queue phone handoff");
+  probe.listener.packet(hosts(2,4));
+  probe.flush();
+  expect(probe.packets.stream().noneMatch(p->Arrays.equals(p,RoutingPackets.hijack(PEER,"ManualRoute"))),
+   "old queued requests must not reach the phone");
+  expect(probe.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.announce(SELF,other))),
+   "announce to the replacement host");
+  probe.holdWrites=false;
+  f.audioSource(probe,3);
+  expect(other.equals(get(f.service,"peerMac")),"ignore stale phone source");
+  probe.listener.packet(hosts(2,4,3));
+  f.audioSource(probe,3);
+  expect(HandoffService.manualHandoff(TARGET),"manual handoff follows the active source");
+  expect(probe.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.hijack(PEER,"ManualRoute"))),
+   "phone becomes the target again");
+  probe.listener.packet(hosts(2));
+  expect("".equals(get(f.service,"peerMac")),"forget departed hosts");
+  f.service.onDestroy();
+ }
  static void unrelatedSourcePreservesLocalTakeover()throws Exception{
   HandoffFixture f=new HandoffFixture();
   MediaController player=new MediaController(PlaybackState.STATE_PLAYING);
   f.manager.active.add(player);
   f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  f.probe.listener.packet(hosts(2,4));
+  expect(PEER.equals(get(f.service,"peerMac")),"an explicit peer stays selected while absent");
+  f.probe.listener.packet(hosts(2,3,4));
   f.audioSource(f.probe,2);
   f.audioSource(f.probe,4);
   expect(SELF.equals(get(f.service,"lastActiveSourceMac")) && f.disconnects==0,
@@ -2144,6 +2192,9 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_bridge_replacement_cancels_remote_release(self):
         self.run_scenario('bridge-cancels-remote-release')
+
+    def test_peer_switch(self):
+        self.run_scenario('peer-switch')
 
     def test_third_device_preserves_last_active_source(self):
         self.run_scenario('unrelated-audio-source')
