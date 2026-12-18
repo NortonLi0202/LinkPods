@@ -202,14 +202,68 @@ def check(root,require_inputs=False):
     return 1 if errors else 0
 
 
-def test(root):
-    run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tools/tests', '-v'], root)
+def java_tool(name):
     jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None
-    javac = str(jdk / 'javac.exe') if jdk else shutil.which('javac')
-    java = str(jdk / 'java.exe') if jdk else shutil.which('java')
+    tool = shutil.which(name, path=str(jdk) if jdk else None)
+    if not tool:
+        raise RuntimeError(f'{name} missing. Set JAVA_HOME to a JDK 17 installation.')
+    return tool
+
+
+def build_app(root, sdk):
+    """Build unsigned Java/resources only, isolated from the release pipeline."""
+    if check(root):
+        return 1
+    app = root / APPS[0]
+    dependency = json.loads((root / 'third_party/dependencies.json').read_text(encoding='utf-8'))
+    library = root / dependency['dependencies']['hiddenapibypass']['path']
+    if not library.is_file():
+        raise RuntimeError(f'Missing {library}. See CONTRIBUTING.md for the pinned JAR.')
+    tools = sdk / 'build-tools/36.0.0'
+    android = sdk / 'platforms/android-36/android.jar'
+    if not android.is_file() or not tools.is_dir():
+        raise RuntimeError(f'Install platform android-36 and build-tools 36.0.0 under {sdk}')
+    output = app / 'build/app-only'
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as work:
+        stage = Path(work)
+        classes, dex, resources = stage / 'classes', stage / 'dex', stage / 'res'
+        for directory in (classes, dex, resources):
+            directory.mkdir()
+        jar = stage / 'classes.jar'
+        run([java_tool('javac'), '-encoding', 'UTF-8', '--release', '8',
+             '-classpath', os.pathsep.join(map(str, (android, library))), '-d', classes,
+             *sorted((app / 'src').rglob('*.java'))], root)
+        run([java_tool('jar'), 'cf', jar, '-C', classes, '.'], root)
+        run([tools / 'd8', '--lib', android, '--min-api', '32', '--output', dex, jar, library], root)
+        run([tools / 'aapt2', 'compile', '--dir', app / 'res', '-o', resources], root)
+        apk = stage / 'app.apk'
+        run([tools / 'aapt2', 'link', '-I', android, '--manifest', app / 'AndroidManifest.xml',
+             '-o', apk, *sorted(resources.glob('*.flat'))], root)
+        with zipfile.ZipFile(apk, 'a') as archive:
+            if not (dex / 'classes.dex').is_file():
+                raise RuntimeError('D8 did not produce classes.dex')
+            for file in sorted(dex.glob('classes*.dex')):
+                archive.write(file, file.name)
+            archive.write(app / 'LICENSE', 'assets/licenses/LinkPods-GPL-3.0.txt')
+            archive.write(app / 'UI_ASSET_NOTICES.md', 'assets/licenses/LibrePods-UI-sources.txt')
+            archive.write(app / 'lib/hiddenapibypass-LICENSE.txt', 'assets/licenses/hiddenapibypass-Apache-2.0.txt')
+            archive.write(root / 'THIRD_PARTY.md', 'assets/licenses/THIRD_PARTY.md')
+        aligned = stage / 'aligned.apk'
+        run([tools / 'zipalign', '4', apk, aligned], root)
+        run([tools / 'zipalign', '-c', '4', aligned], root)
+        result = output / 'LinkPods-app-only-unsigned.apk'
+        aligned.replace(result)
+    print(f'Unsigned app only (no native bridge or release signing): {result}')
+    return 0
+
+
+def test(root):
+    javac, java = java_tool('javac'), java_tool('java')
     node = shutil.which('node')
-    if not javac or not java or not node:
-        raise RuntimeError('JDK (JAVA_HOME or PATH) and Node.js are required')
+    if not node:
+        raise RuntimeError('Node.js is required')
+    run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tools/tests', '-v'], root)
     source = root / APPS[0]
     package = source / 'src/local/airpods/handoffprobe'
     tests = ['RootlessPolicyTest', 'RoutingTest', 'AudioLinkTest', 'PeerRoutingTest', 'DeviceConfigTest', 'RootAccessTest', 'BackendPolicyTest', 'RequestGateTest', 'RootProtocolTest', 'RootTargetTest', 'RootWorkQueueTest', 'EarbudCommandsTest', 'EarbudUiPolicyTest', 'AapPacketsTest', 'ConnectionPolicyTest', 'BridgeAdapterRegistryTest', 'BridgeRuntimeLeaseTest', 'SessionModeTest', 'AirPodsModelsTest', 'AirPodsInformationTest', 'MultiGenerationEarbudTest', 'SamsungAudioPolicyTest', 'StatusSummaryPolicyTest', 'AutoStartPolicyTest', 'BleBatteryPolicyTest', 'EarDetectionPolicyTest', 'ShortcutActionPolicyTest', 'WidgetStatePolicyTest']
@@ -230,6 +284,8 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('status', 'test'):
         commands.add_parser(name)
+    build = commands.add_parser('build-app', help='macOS unsigned app build without native payloads')
+    build.add_argument('--sdk', type=Path, default=os.environ.get('ANDROID_HOME') or Path.home() / 'Library/Android/sdk')
     checks=commands.add_parser('check')
     checks.add_argument('--with-local-inputs',action='store_true',help='also require all pinned binary build dependencies')
     cleanup=commands.add_parser('clean',help='preview reproducible app build outputs; signing files are protected')
@@ -245,6 +301,8 @@ def main():
         return check(ROOT,require_inputs=args.with_local_inputs)
     elif args.command == 'test':
         test(ROOT)
+    elif args.command == 'build-app':
+        return build_app(ROOT, args.sdk.expanduser().resolve())
     elif args.command == 'clean':
         plan=clean(ROOT,apply=args.apply)
         print(json.dumps({'mode':'applied' if args.apply else 'preview','bytes':sum(item['bytes'] for item in plan),'targets':plan},ensure_ascii=False,indent=2))

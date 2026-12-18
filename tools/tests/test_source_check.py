@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 spec=importlib.util.spec_from_file_location('source_project',Path(__file__).parents[1]/'project.py')
 project=importlib.util.module_from_spec(spec);spec.loader.exec_module(project)
@@ -55,6 +56,25 @@ class SourceCheckTests(unittest.TestCase):
         (self.root/'third_party/payloads/frida-inject').write_bytes(b'expected binary')
         jar=self.root/'apps/android/lib/library.jar';jar.parent.mkdir();jar.write_bytes(b'expected binary')
         self.assertEqual(self.check(strict=True),0)
+
+    def test_app_build_requires_only_the_pinned_java_dependency(self):
+        self.write('third_party/dependencies.json', {'dependencies': {'hiddenapibypass': {
+            'path': 'apps/android/lib/library.jar',
+            'sha256': hashlib.sha256(b'expected binary').hexdigest(),
+        }}})
+        sdk = self.root / 'sdk'
+        jar = self.root / 'apps/android/lib/library.jar'
+        jar.parent.mkdir()
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(project, 'run') as run:
+            with self.assertRaisesRegex(RuntimeError, 'Missing .*library.jar'):
+                project.build_app(self.root, sdk)
+            jar.write_bytes(b'wrong')
+            self.assertEqual(project.build_app(self.root, sdk), 1)
+            jar.write_bytes(b'expected binary')
+            with self.assertRaisesRegex(RuntimeError, 'android-36'):
+                project.build_app(self.root, sdk)
+            run.assert_not_called()
+        self.assertEqual(self.check(strict=True), 1)
 
 
 if __name__=='__main__':unittest.main()

@@ -55,6 +55,7 @@ flowchart TD
 
 ## 4. 构建与产物边界
 
+- macOS 的 `tools/project.py build-app` 仅编译应用层，未签名输出位于 `build/app-only`，与 Windows 的 `build/release` 隔离。
 - 源码仓库不收录私钥、密码、APK/JAR/原生二进制、固件与原始设备数据。
 - 构建脚本校验 `third_party/payloads/manifest.json`、`third_party/dependencies.json` 与适配器身份一致性，不隐式下载或接受哈希不符的替代文件。
 - 关键架构决策记录见 [docs/adr/0001-galaxy-initiated-audio-handoff.md](docs/adr/0001-galaxy-initiated-audio-handoff.md) 与 [docs/adr/0002-bidirectional-handoff-and-yielded-link.md](docs/adr/0002-bidirectional-handoff-and-yielded-link.md)。
