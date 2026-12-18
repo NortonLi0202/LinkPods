@@ -171,8 +171,8 @@ public class AapSchedulerTest {
 class AapSchedulerTests(unittest.TestCase):
     def test_background_write_socket_replacement_and_stop(self):
         jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None
-        javac = str(jdk / 'javac.exe') if jdk else shutil.which('javac')
-        java = str(jdk / 'java.exe') if jdk else shutil.which('java')
+        javac = shutil.which('javac', path=str(jdk) if jdk else None)
+        java = shutil.which('java', path=str(jdk) if jdk else None)
         if not javac or not java:
             self.skipTest('JDK required')
         with tempfile.TemporaryDirectory(prefix='linkpods-aap-scheduler-') as directory:
@@ -192,8 +192,8 @@ class AapSchedulerTests(unittest.TestCase):
 
     def test_socket_constructor_fallback_when_device_factory_missing(self):
         jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None
-        javac = str(jdk / 'javac.exe') if jdk else shutil.which('javac')
-        java = str(jdk / 'java.exe') if jdk else shutil.which('java')
+        javac = shutil.which('javac', path=str(jdk) if jdk else None)
+        java = shutil.which('java', path=str(jdk) if jdk else None)
         if not javac or not java:
             self.skipTest('JDK required')
         fallback_stubs = dict(STUBS)

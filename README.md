@@ -35,7 +35,9 @@ python tools/project.py check
 python tools/project.py test
 ```
 
-完整构建 APK 另需 Android SDK/NDK/JDK、固定版本的本地二进制依赖及本地签名配置（这些文件不纳入 Git，也不会隐式下载），完整步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)：
+macOS 可运行 `python tools/project.py build-app` 编译 Java、DEX 和资源，生成仅供检查的未签名应用层 APK。环境和依赖准备见 [macOS 应用层开发](CONTRIBUTING.md#macos-应用层开发)。
+
+Windows 完整构建 APK 另需 Android SDK/NDK/JDK、固定版本的本地二进制依赖及本地签名配置（这些文件不纳入 Git，也不会隐式下载），完整步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)：
 
 ```powershell
 python tools/project.py check --with-local-inputs

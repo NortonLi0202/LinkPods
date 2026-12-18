@@ -2,7 +2,27 @@
 
 ## 工具
 
-Windows、Python3.10+、Git、JDK17、Node.js；APK 构建另需 Android SDK platform android-36、build-tools36.0.0、NDK28.0.13004108。不需要 Linux 虚拟机。
+主机检查与测试支持 Windows 和 macOS，需要 Python 3.10+、Git、JDK 17、Node.js。应用层构建需要 Android SDK platform android-36、build-tools 36.0.0。Windows 完整发布构建还需要 NDK 28.0.13004108。
+
+### macOS 应用层开发
+
+以 Apple Silicon 和 Homebrew 为例，安装工具后在当前终端设置环境变量。可将四行 `export` 加入 `~/.zprofile`，供后续登录终端使用。
+
+```sh
+brew install openjdk@17 python@3.13 node@24
+export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+export PATH="$(brew --prefix python@3.13)/libexec/bin:$(brew --prefix node@24)/bin:$PATH"
+python tools/project.py check
+python tools/project.py test
+```
+
+在 SDK 目录安装上述平台和构建工具，按下文「本地依赖」第 2 步准备 JAR，再运行 `python tools/project.py build-app`。自定义 SDK 目录可传入 `--sdk "/path/to/sdk"`。该命令校验已提供的依赖，编译 Java、DEX 和资源，检查 ZIP 对齐，成功后更新 `apps/android/build/app-only/LinkPods-app-only-unsigned.apk`。失败时保留上一次成功产物。
+
+该文件只用于检查应用层构建，不包含原生桥接及其配套资源，未签名，不能直接安装。构建过程不读取发布密钥，不操作设备。
+
+### Windows 主机测试
 
 ```powershell
 $env:JAVA_HOME = '<JDK17目录>'
@@ -36,7 +56,7 @@ third_party/sources 保留 APK 编译需要的源文件和模块对应补丁及�
 
 配置和私钥只留本地，必须一起备份。更新已安装应用需要相同证书；不要为规避签名冲突擅自卸载或清除用户数据。缺少发布配置时构建失败，不自动生成测试密钥。
 
-## 构建
+## Windows 完整发布构建
 
 ```powershell
 python tools/project.py check --with-local-inputs
