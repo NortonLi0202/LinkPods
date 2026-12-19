@@ -1007,6 +1007,7 @@ public class HandoffLifecycleTest {
    case "audio-snapshot":audioSnapshotObservation();break;
    case "session-lifecycle":sessionLifecycleStability();break;
    case "rootless":rootless();break;
+   case "sync-only":syncOnly();break;
    case "rootless-loop":rootlessLoop();break;
    case "target-output-gate":speakerRouteSkipsHandoffAndManualTakeWorks();break;
    case "auto-start-and-notification":autoStartAndNotificationActions();break;
@@ -1039,6 +1040,66 @@ public class HandoffLifecycleTest {
    default:throw new AssertionError("unknown scenario");
   }
   System.out.println("PASS: service lifecycle "+args[0]);
+ }
+ static void syncOnly()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  f.audioSource(f.probe,3);
+  f.probe.holdWrites=true;
+  MediaController player=new MediaController(PlaybackState.STATE_PLAYING);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  expect(!f.probe.queued.isEmpty(),"take queued before mode switch");
+  f.probe.packets.clear();
+  HandoffService.setSyncOnly(f.service,TARGET,true);
+  f.probe.flush();
+  f.probe.holdWrites=false;
+  expect(HandoffService.syncOnlyEnabled(f.service,TARGET) && !HandoffService.syncOnlyEnabled(f.service,PEER),"per-device preference");
+  expect(!HandoffService.manualHandoff(TARGET) && !HandoffService.manualYield(TARGET),"manual actions blocked");
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.service.onStartCommand(f.start,0,2);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,3);
+  f.probe.listener.packet(RoutingPackets.ownership(false));
+  f.handler.advanceBy(6000);
+  playback(player,PlaybackState.STATE_PAUSED);
+  playback(player,PlaybackState.STATE_PLAYING);
+  f.handler.advanceBy(6000);
+  boolean active=false,idle=false;
+  for(byte[] packet:f.probe.packets){
+   if(Arrays.equals(packet,RoutingPackets.mediaInformation(SELF,PEER,true)))active=true;
+   else if(Arrays.equals(packet,RoutingPackets.mediaInformation(SELF,PEER,false)))idle=true;
+   else expect(Arrays.equals(packet,RoutingPackets.announce(SELF,PEER)),"only status and announcement allowed");
+  }
+  expect(active && idle,"publishes both states");
+  f.probe.packets.clear();
+  AudioManager audio=(AudioManager)get(f.service,"audio");
+  audio.attributesDevices=Collections.singletonList(new AudioDeviceInfo(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,"","Speaker"));
+  SamsungAudioMonitor monitor=(SamsungAudioMonitor)get(f.service,"audioMonitor");
+  monitor.refresh();
+  monitor.refresh();
+  expect(f.probe.packets.size()==1 && Arrays.equals(f.probe.packets.get(0),RoutingPackets.mediaInformation(SELF,PEER,false)),
+    "leaving headset output publishes idle once");
+  enableTargetOutputRoute(f.service);
+  monitor.refresh();
+  expect(f.probe.packets.size()==2 && Arrays.equals(f.probe.packets.get(1),RoutingPackets.mediaInformation(SELF,PEER,true)),
+    "return to headset output publishes active without claim");
+  expect(player.paused==0 && f.connects==0 && f.disconnects==0,"no local audio intervention");
+  HandoffService.setSyncOnly(f.service,TARGET,false);
+  expect(HandoffService.manualHandoff(TARGET) && f.claims()==1,"normal actions restored");
+  f.service.onDestroy();
+  CompanionLink.optIn=true;
+  AapProbe.created.clear();
+  HandoffFixture pending=new HandoffFixture();
+  HandoffService.setSyncOnly(pending.service,TARGET,true);
+  MediaController local=new MediaController(PlaybackState.STATE_PAUSED);
+  pending.manager.active.add(local);
+  pending.manager.lastListener.onActiveSessionsChanged(pending.manager.active);
+  playback(local,PlaybackState.STATE_PLAYING);
+  pending.handler.advanceBy(500);
+  expect(pending.connects==0 && !HandoffService.sessionStatus(TARGET).fallbackEnabled,
+    "no rootless profile fallback while waiting for handshake");
+  pending.service.onDestroy();
  }
  static void rootlessLoop()throws Exception{
   CompanionLink.optIn=true;
@@ -2123,6 +2184,9 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_session_lifecycle_no_duplicate_connections_and_clean_stop(self):
         self.run_scenario('session-lifecycle')
+
+    def test_sync_only(self):
+        self.run_scenario('sync-only')
 
     def test_rootless_service_loop(self):
         self.run_scenario('rootless-loop')

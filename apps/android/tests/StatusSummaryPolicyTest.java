@@ -73,6 +73,12 @@ public final class StatusSummaryPolicyTest {
         expect(noMediaPerm.level == StatusSummary.Level.ATTENTION, "Missing media access in AUTO_HANDOFF is ATTENTION");
         expect(noMediaPerm.primaryAction == StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS, "Prompts media permission");
 
+        SessionStatus sync = new SessionStatus(TARGET, SessionMode.AUTO_HANDOFF, true, true, "已连接", "仅同步播放状态", "", false, false, false, true);
+        StatusSummary passive = StatusSummaryPolicy.evaluate(true, true, true, sync,
+                earbud(true, 80, 85, 60, EarbudCommands.MODE_ANC, EarbudCommands.MODE_TRANSPARENCY, EarbudCommands.MODE_ANC),
+                audio(false, false), false);
+        expect(passive.primaryAction == StatusSummary.PrimaryAction.NONE, "Sync only never recommends a manual takeover");
+
         SessionStatus noticeAuto = new SessionStatus(TARGET, SessionMode.AUTO_HANDOFF, true, true, "直连已连接", "当前外放", "当前由本机扬声器播放，未自动抢占");
         StatusSummary noticeSummary = StatusSummaryPolicy.evaluate(
                 true, true, true, noticeAuto, earbud(true, 80, 85, 60, EarbudCommands.MODE_ANC, EarbudCommands.MODE_TRANSPARENCY, EarbudCommands.MODE_ANC),

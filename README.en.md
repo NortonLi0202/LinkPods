@@ -4,7 +4,7 @@
 
 **LinkPods** is an Android companion for AirPods, with a focus on Samsung Galaxy devices and One UI. It uses AACP for earbud controls and can request audio handoff between devices.
 
-> **Current Status**: The current release is **v2.0 / build200 (`lp.pods`)**. See the [v2.0 Release Notes](docs/release/v2.0.md) and [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart routing with multi-device peer switching, the Halo UI with native 3D showcase, Samsung OHO+ shortcuts & widget, ear detection, and optional foreground BLE battery estimation are implemented in source and covered by host tests; physical-device validation of actual earbud audio, multi-device stability, call recovery, and per-model/firmware coverage (starting with the `SM-X810` baseline) still has open items tracked in [Known Issues](docs/issues/README.md).
+> **Current Status**: [v2.1 / build210](docs/release/v2.1.md) is in development. The unsigned app-level `build-app --local-3d` output supports direct connections only. The Windows full 3D build keeps temporary Root and compatibility bridging and includes the exact `SM-X810 / X810ZCS6EZK1` adapter. The latest public release is **v2.0 / build200 (`lp.pods`)**. See the [v2.0 Release Notes](docs/release/v2.0.md) and [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart routing with multi-device peer switching, the Halo UI with native 3D showcase, Samsung OHO+ shortcuts & widget, ear detection, and optional foreground BLE battery estimation are implemented in source and covered by host tests; physical-device validation of actual earbud audio, multi-device stability, call recovery, and per-model/firmware coverage (starting with the `SM-X810` baseline) still has open items tracked in [Known Issues](docs/issues/README.md).
 
 ## First use
 
@@ -36,11 +36,14 @@ python tools/project.py test
 
 On macOS, `python tools/project.py build-app` compiles Java, DEX, and resources into an unsigned app-only APK for build verification (no native bridge or release signing; see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-Building a full signed release APK on Windows additionally requires Android SDK/NDK/JDK, pinned local binary dependencies, and your own signing configuration (neither committed nor implicitly downloaded). See [CONTRIBUTING.md](CONTRIBUTING.md) for full steps:
+Windows has two local v2.1 3D build variants; see [build notes](docs/release/v2.1.md):
 
 ```powershell
 python tools/project.py check --with-local-inputs
-& .\apps\android\build.ps1
+# Unsigned app-only direct build without Root/bridge
+python tools/project.py build-app --sdk $env:ANDROID_HOME --local-3d
+# Full signed Windows build with temporary Root/bridge and the EZK1 adapter
+powershell -ExecutionPolicy Bypass -File apps\android\build.ps1 -Local3D
 ```
 
 ## Repository Layout

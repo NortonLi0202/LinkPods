@@ -74,6 +74,11 @@ public final class StatusSummaryPolicy {
                         "耳机已连接，可查看电量和切降噪；允许通知使用权后即可随播放自动切换设备。",
                         StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
             }
+            if (session.syncOnly) {
+                return new StatusSummary(StatusSummary.Level.NORMAL, "仅同步播放状态（实验）",
+                        "不主动切换、暂停或断开音频。实际输出由系统和耳机决定。",
+                        StatusSummary.PrimaryAction.NONE);
+            }
             if (!session.handoffNotice.isEmpty()) {
                 return new StatusSummary(
                         StatusSummary.Level.ATTENTION,
