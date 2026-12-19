@@ -105,3 +105,41 @@
 | **Native（原生 AACP Smart Routing）** | `controlSession.isReady()` 且存在对端（`0x2E`/`0x0E` 发现） | 免重连 ACL，仿真切换延迟 p50 ~63 ms；支持 iPhone 点播/来电实时反抢并暂停平板 | 依赖 `0x1001` 握手与多点中继（目前非修复栈/无 `0x004C` 设备受限） | 已实现于 `HandoffService`；本轮已增强 `SmartRouting.java` 完整 OPACK 解码与 `keepLocal` 远端通话保护 |
 | **Hybrid（双链共存优先保持）** | 无 AACP 握手，但系统已存在双端 A2DP 连接（如 23:01 现象） | 不主动断开用户已有连接，避免误毁双链状态；仿真切换延迟 ~40 ms | 首次建立双链的前置条件尚未定位，不可依赖其普适成立 | `HandoffService.tryFallback()` 仅在 `A2DP == DISCONNECTED` 时触发，天然保留已有连接 |
 | **Fallback（免 Root 双 Profile 降级）** | 无 AAP、A2DP 明确断开、用户显式开启实验项且通过 150 ms 去抖与 `isMusicActive()` 校验 | 不需 Root、不需 iPhone App、不需常驻 Mac；实测 `before=0` 双向 L6（n=1）成立 | 平板播放中无法感知 iPhone 点击播放；冷建 ACL 首次可能 >2 s；依赖 1–15 s 空闲释放或手动一键让出 | 已集成于 `HandoffService` + `RootlessPolicy` + `CompanionLink`（默认关闭，按耳机显式开启） |
+
+## 6. A 组采集与离线比对操作单
+
+请在获得设备与日志采集授权后操作。原始文件留在仓库外的私有目录，不上传原始抓包、日志或个人标识。Mac 侧记录仅反映本机所见，无法证明 iPhone 内部播放器状态或耳机实际出声。
+
+1. 从 [Apple Developer Downloads](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) 的 Additional Tools for Xcode 打开 Hardware/PacketLogger.app。选择本机蓝牙控制器，在开盖前开始录制，保留 L2CAP 建链过程。
+2. 同步在终端执行下列命令。记下终端输出的目录，把 PacketLogger 文件保存到该目录的 `group-a.pklg`。场景结束后停止 PacketLogger 并按 Ctrl-C 停止日志。避免覆盖此前采集。
+
+```sh
+A_DIR=$(mktemp -d /tmp/linkpods-group-a.XXXXXXXX) || exit 1
+echo "$A_DIR"
+/usr/bin/log stream --style syslog \
+  --predicate 'process == "audioaccessoryd" OR subsystem == "com.apple.audio.CoreAudio"' \
+  > "$A_DIR/mac.log"
+```
+
+按顺序记录每段开始、结束时间（含时区）、主动操作、两端播放状态和耳机实际听到的声音。缺失的场景标为未测。
+
+| 场景 | 操作与观察 |
+| --- | --- |
+| A1 建链 | 开盖，等待连接，保留至少 60 秒，记录意外断开或重连 |
+| A2 普通点播 | iPhone → Mac → iPhone，记录切换耗时、暂停、是否需要点横幅 |
+| A3 双直播 | iPhone 直播持续时在 Mac 起播，观察 2 秒、5 秒、40 秒及 60 秒的归属 |
+| A4 锁屏 | 分别记录 iPhone 锁屏、亮屏时刻和两端播放状态，不把熄屏直接当作暂停 |
+| A5 手动切回 | 记录点击横幅或选择系统输出的时刻，区分自动选择和用户操作 |
+| A6 通话 | 在同意测试的通话中记录接听、挂断和媒体恢复，不记录号码或谈话内容 |
+
+从研究工作树执行。已有文件也可直接替换这两个路径。只有抓包时省略 `--mac-log` 及其参数。
+
+```sh
+python -m tools.smart_routing_lab.cli parse-capture "$A_DIR/group-a.pklg" \
+  --group-a --mac-log "$A_DIR/mac.log" > "$A_DIR/comparison.json"
+```
+
+- `ms` 相对两路最早事件，日志只输出分类。缺少已确认通道的有效帧或所给日志时间区间不重合时返回 2。区间重合不证明事件存在因果关系。中途开始的启发式帧标为 `psm_confirmed=false`。当前按基本 L2CAP SDU 解析，未实现 ERTM 控制字段、分段与 FCS 解封，异常帧须先核实传输模式。
+- `0x4D` 对照 Java 初始化帧，偏移从规范化帧头的 0 开始。`0x14` 保留顺序与匿名地址，按实验格式检查长度。`0x4F` 只列长度和同句柄、方向、CID 上相邻载荷的变化偏移（从载荷 0 开始），跨重连需另行分段，不推断请求与响应。未观察到某帧时，先确认采集完整性。
+- 发出的 `0x10` 按消息类型与 Java 模板比较已知键和非身份值，未知键只计数。收到的 `0x11` 单独记录。原始身份字段、应用名、未知载荷和日志正文不进入报告。报告也应在人工复核后再分享。
+- PacketLogger 记录长度不包含长度字段本身，参考 [Wireshark 读取器](https://github.com/wireshark/wireshark/blob/master/wiretap/packetlogger.c)。旧实验工具生成的非标准合成文件应重新生成，原始文件保持不动。

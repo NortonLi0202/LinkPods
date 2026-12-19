@@ -11,7 +11,7 @@ from .analysis.metrics import aggregate_outcomes
 from .analysis.report import dump_json, format_markdown_report
 from .protocol import aacp
 from .protocol.java_bridge import LinkPodsJavaBridge
-from .replay import capture, logs, redact, samples
+from .replay import baseline, capture, logs, redact, samples
 from .scenarios.suite import run_deterministic_suite, run_monte_carlo
 from .simulator.models import HijackScoreProfile, RoutingStrategy
 
@@ -87,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     p_cap = sub.add_parser("parse-capture", help="Parse and redact a .pklg or btsnoop capture file")
     p_cap.add_argument("path", type=Path)
 
+    p_cap.add_argument("--group-a", action="store_true", help="Compare with LinkPods Java and emit a relative timeline")
+    p_cap.add_argument("--mac-log", type=Path, help="Align macOS syslog categories (implies --group-a)")
     args = parser.parse_args(argv)
 
     if args.cmd == "scenarios":
@@ -140,8 +142,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.cmd == "parse-capture":
         raw = args.path.read_bytes()
-        recs = capture.parse_btsnoop(raw) if raw.startswith(capture.BTSNOOP_MAGIC) else capture.parse_pklg(raw)
+        try:
+            recs = capture.parse_btsnoop(raw) if raw.startswith(capture.BTSNOOP_MAGIC) else capture.parse_pklg(raw)
+        except ValueError as exc:
+            parser.error(str(exc))
         frames = capture.extract_aacp_frames(recs)
+        if args.group_a or args.mac_log:
+            events = logs.parse_macos_unified_log(args.mac_log.read_text(errors="replace")) if args.mac_log else []
+            with LinkPodsJavaBridge() as java:
+                result = baseline.report(frames, events, java)
+            print(dump_json(result))
+            if not result["confirmed_valid_frames"] or (args.mac_log and not result["log_overlap"]):
+                print("Check capture coverage: missing confirmed AACP frames or overlapping log events", file=sys.stderr)
+                return 2
+            return 0
         red = redact.Redactor()
         out = [
             {
@@ -151,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
                 "psm": f"0x{f.psm:04X}" if f.psm is not None else None,
                 "valid": f.packet.valid,
                 "opcode": f"0x{f.packet.opcode:04X}" if f.packet.opcode is not None else None,
-                "parsed": red.redact_object(f.packet.parsed),
+                "parsed": baseline.public_fields(f.packet.parsed, red),
             }
             for f in frames
         ]

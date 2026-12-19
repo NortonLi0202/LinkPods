@@ -1,7 +1,7 @@
 """Zero-dependency Apple PacketLogger (.pklg) and Android btsnoop_hci.log parsers with L2CAP PSM 0x1001 reassembly.
 
 Supports:
-  - Apple PacketLogger (.pklg): Big-endian records [u32 len][u32 tv_sec][u32 tv_usec][u8 type][payload]
+  - Apple PacketLogger (.pklg): Big- or little-endian records (len excludes itself) [u32 len][u32 tv_sec][u32 tv_usec][u8 type][payload]
     where type 0x00=HCI_CMD, 0x01=HCI_EVT, 0x02=ACL_TX, 0x03=ACL_RX, 0x08=SCO_TX, 0x09=SCO_RX, 0xFC=NOTE.
   - Android btsnoop_hci.log (RFC 1761): 16B header ("btsnoop\\0", ver=1, datalink=1002 H4)
     followed by 24B big-endian record headers + H4 frames.
@@ -44,11 +44,21 @@ def parse_pklg(data: bytes) -> list[HciRecord]:
     records: list[HciRecord] = []
     pos = 0
     total = len(data)
-    while pos + 13 <= total:
-        rec_len, tv_sec, tv_usec, pkt_type = struct.unpack_from(">IIIB", data, pos)
-        if rec_len < 13 or pos + rec_len > total:
-            break
-        payload = data[pos + 13 : pos + rec_len]
+    # PacketLogger length includes both time words, not the length word itself.
+    # Like Wireshark wiretap/packetlogger.c, detect swapped headers on record 1.
+    order = "<" if data[:2] != b"\x00\x00" and data[2:4] == b"\x00\x00" else ">"
+    while pos < total:
+        if total - pos < 12:
+            raise ValueError(f"Truncated PacketLogger header at offset {pos}")
+        rec_len, tv_sec, tv_usec = struct.unpack_from(order + "III", data, pos)
+        end = pos + 4 + rec_len
+        if rec_len < 8 or end > total or tv_usec >= 1_000_000:
+            raise ValueError(f"Invalid or incomplete PacketLogger record at offset {pos}")
+        if rec_len == 8:
+            pos = end
+            continue
+        pkt_type = data[pos + 12]
+        payload = data[pos + 13 : end]
         ts_us = tv_sec * 1_000_000 + tv_usec
         if pkt_type == 0x00:
             records.append(HciRecord(ts_us, "TX", 1, payload))
@@ -64,7 +74,7 @@ def parse_pklg(data: bytes) -> list[HciRecord]:
             records.append(HciRecord(ts_us, "RX", 3, payload))
         elif pkt_type == 0xFC:
             records.append(HciRecord(ts_us, "NOTE", 0xFC, payload))
-        pos += rec_len
+        pos = end
     return records
 
 
@@ -84,7 +94,7 @@ def build_pklg(records: Iterable[HciRecord]) -> bytes:
             ptype = 0xFC
         tv_sec = rec.timestamp_us // 1_000_000
         tv_usec = rec.timestamp_us % 1_000_000
-        rec_len = 13 + len(rec.payload)
+        rec_len = 9 + len(rec.payload)
         out.extend(struct.pack(">IIIB", rec_len, tv_sec, tv_usec, ptype))
         out.extend(rec.payload)
     return bytes(out)
@@ -145,34 +155,44 @@ def extract_aacp_frames(records: Iterable[HciRecord], *, heuristic_fallback: boo
     """Reassemble HCI ACL -> L2CAP PDUs and extract all AACP (PSM 0x1001) frames."""
     # Per (conn_handle, direction) reassembly buffer: (expected_len, cid, buf)
     partial: dict[tuple[int, str], tuple[int, int, bytearray]] = {}
-    # Pending L2CAP signaling requests: (conn_handle, ident) -> (psm, scid, initiator_dir)
-    pending_sig: dict[tuple[int, int], tuple[int, int, str]] = {}
+    # Opposite initiators may use the same command ID simultaneously.
+    pending_sig: dict[tuple[int, str, int], tuple[int, int]] = {}
     # Known dynamic CID -> PSM per (conn_handle, direction)
     cid_to_psm: dict[tuple[int, str, int], int] = {}
 
     extracted: list[ExtractedAacpFrame] = []
 
     def _process_l2cap(ts_us: int, direction: str, handle: int, cid: int, payload: bytes) -> None:
-        if cid == 0x0001 and len(payload) >= 4:
-            code, ident, sig_len = struct.unpack_from("<BBH", payload, 0)
-            body = payload[4 : 4 + sig_len]
-            if code == 0x02 and len(body) >= 4:  # Connection Request
-                psm, scid = struct.unpack_from("<HH", body, 0)
-                pending_sig[(handle, ident)] = (psm, scid, direction)
-            elif code == 0x03 and len(body) >= 8:  # Connection Response
-                dcid, scid, result, _status = struct.unpack_from("<HHHH", body, 0)
-                info = pending_sig.get((handle, ident))
-                if info and result == 0:
-                    psm, _req_scid, req_dir = info
-                    # Initiator sends to dcid, responder sends to scid
-                    cid_to_psm[(handle, req_dir, dcid)] = psm
-                    other_dir = "RX" if req_dir == "TX" else "TX"
-                    cid_to_psm[(handle, other_dir, scid)] = psm
+        if cid == 0x0001:
+            other = "RX" if direction == "TX" else "TX"
+            pos = 0
+            while pos + 4 <= len(payload):
+                code, ident, size = struct.unpack_from("<BBH", payload, pos)
+                pos += 4
+                if pos + size > len(payload):
+                    return
+                body = payload[pos:pos + size]
+                pos += size
+                if code == 0x02 and size == 4:
+                    pending_sig[handle, direction, ident] = struct.unpack("<HH", body)
+                elif code == 0x03 and size == 8:
+                    dcid, scid, result, _ = struct.unpack("<HHHH", body)
+                    key = (handle, other, ident)
+                    info = pending_sig.get(key)
+                    if info and info[1] == scid and result != 1:  # Pending may precede success.
+                        del pending_sig[key]
+                        if result == 0 and min(scid, dcid) >= 0x40:
+                            cid_to_psm[handle, other, dcid] = info[0]
+                            cid_to_psm[handle, direction, scid] = info[0]
+                elif code == 0x06 and size == 4:
+                    dcid, scid = struct.unpack("<HH", body)
+                    cid_to_psm.pop((handle, direction, dcid), None)
+                    cid_to_psm.pop((handle, other, scid), None)
             return
 
         psm = cid_to_psm.get((handle, direction, cid))
         is_aacp = psm == aacp.AAP_PSM
-        if not is_aacp and heuristic_fallback and cid >= 0x0040 and len(payload) >= 6:
+        if psm is None and heuristic_fallback and cid >= 0x0040 and len(payload) >= 6:
             norm = aacp.normalize_header(payload)
             if norm.startswith(aacp.DATA_HEADER) or norm[:4] in (b"\x00\x00\x04\x00", b"\x01\x00\x04\x00"):
                 is_aacp = True
@@ -181,6 +201,13 @@ def extract_aacp_frames(records: Iterable[HciRecord], *, heuristic_fallback: boo
             extracted.append(ExtractedAacpFrame(ts_us, direction, handle, cid, psm, payload, pkt))
 
     for rec in records:
+        if rec.hci_type == 4 and rec.payload.startswith(b"\x05\x04\x00") and len(rec.payload) >= 6:
+            # Successful HCI Disconnection Complete. Handles can be reused after reconnect.
+            handle = struct.unpack_from("<H", rec.payload, 3)[0] & 0x0FFF
+            for table in (partial, pending_sig, cid_to_psm):
+                for key in list(table):
+                    if key[0] == handle:
+                        del table[key]
         if rec.hci_type != 2 or len(rec.payload) < 4:
             continue
         handle_flags, acl_len = struct.unpack_from("<HH", rec.payload, 0)
@@ -189,21 +216,25 @@ def extract_aacp_frames(records: Iterable[HciRecord], *, heuristic_fallback: boo
         acl_data = rec.payload[4 : 4 + acl_len]
         key = (handle, rec.direction)
 
+        if len(acl_data) != acl_len:
+            partial.pop(key, None)
+            continue
         if pb in (0x00, 0x02):  # Start of L2CAP PDU
+            partial.pop(key, None)
             if len(acl_data) < 4:
                 continue
             l2cap_len, cid = struct.unpack_from("<HH", acl_data, 0)
             body = bytearray(acl_data[4:])
-            if len(body) >= l2cap_len:
-                partial.pop(key, None)
-                _process_l2cap(rec.timestamp_us, rec.direction, handle, cid, bytes(body[:l2cap_len]))
-            else:
+            if len(body) == l2cap_len:
+                _process_l2cap(rec.timestamp_us, rec.direction, handle, cid, bytes(body))
+            elif len(body) < l2cap_len:
                 partial[key] = (l2cap_len, cid, body)
         elif pb == 0x01 and key in partial:  # Continuation fragment
             l2cap_len, cid, body = partial[key]
             body.extend(acl_data)
             if len(body) >= l2cap_len:
                 partial.pop(key, None)
-                _process_l2cap(rec.timestamp_us, rec.direction, handle, cid, bytes(body[:l2cap_len]))
+                if len(body) == l2cap_len:
+                    _process_l2cap(rec.timestamp_us, rec.direction, handle, cid, bytes(body))
 
     return extracted

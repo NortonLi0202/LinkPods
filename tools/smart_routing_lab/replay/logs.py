@@ -16,7 +16,7 @@ from .redact import Redactor
 # Example macOS syslog line:
 # 2026-12-19 02:10:01.123456+0800  localhost audioaccessoryd[512]: [com.apple.bluetooth:SmartRouting] ...
 MACOS_SYSLOG_RE = re.compile(
-    r"^(?P<ts>\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+)(?:[+-]\d{4})?\s+\S+\s+(?P<proc>[\w.-]+)\[\d+\]:\s*(?P<msg>.*)$"
+    r"^(?P<ts>\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+(?:[+-]\d{2}:?\d{2})?)\s+\S+\s+(?P<proc>[\w.-]+)(?:\([^)]*\))?\[\d+(?::[^\]]+)?\]:\s*(?P<msg>.*)$"
 )
 
 # Example Android logcat -v threadtime OR HandoffService handoff.log:
@@ -51,8 +51,8 @@ class SyncedLogEvent:
 
 
 def _parse_iso_ms(ts_str: str) -> int:
-    dt = datetime.strptime(ts_str[:26], "%Y-%m-%d %H:%M:%S.%f")
-    return int(dt.timestamp() * 1000)
+    dt = datetime.fromisoformat(ts_str)
+    return int(dt.replace(microsecond=0).timestamp()) * 1000 + dt.microsecond // 1000
 
 
 def parse_macos_unified_log(text: str, *, device: str = "mac", redactor: Redactor | None = None) -> list[SyncedLogEvent]:

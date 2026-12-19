@@ -410,19 +410,24 @@ def decode_packet(raw: bytes) -> AacpPacket:
         })
 
     if opcode == Opcode.SET_FEATURE_FLAGS:
-        mask = int.from_bytes(payload[:8].ljust(8, b"\x00"), "little")
+        if len(payload) != 8:
+            return AacpPacket(4, opcode, norm, valid=False, error="Unexpected SET_FEATURE_FLAGS length")
+        mask = int.from_bytes(payload, "little")
         return AacpPacket(4, opcode, norm, parsed={"kind": "SET_FEATURE_FLAGS", "mask": mask})
 
     if opcode == Opcode.REQUEST_NOTIFICATIONS:
         mask = int.from_bytes(payload[:4].ljust(4, b"\x00"), "little")
         return AacpPacket(4, opcode, norm, parsed={"kind": "REQUEST_NOTIFICATIONS", "mask": mask})
 
+    if opcode == Opcode.ATTRIBUTE_QUERY:
+        return AacpPacket(4, opcode, norm, parsed={"kind": "ATTRIBUTE_QUERY", "payload_length": len(payload)})
+
     if opcode == Opcode.CONNECT_PRIORITY_LIST:
         if len(payload) < 1:
             return AacpPacket(4, opcode, norm, valid=False, error="Truncated CONNECT_PRIORITY_LIST")
         count = payload[0]
-        if len(payload) < 1 + count * 6:
-            return AacpPacket(4, opcode, norm, valid=False, error="Truncated CONNECT_PRIORITY_LIST MACs")
+        if len(payload) != 1 + count * 6:
+            return AacpPacket(4, opcode, norm, valid=False, error="Unexpected CONNECT_PRIORITY_LIST length")
         macs = [format_mac(payload[1 + i * 6 : 1 + (i + 1) * 6], reversed_order=True) for i in range(count)]
         return AacpPacket(4, opcode, norm, parsed={"kind": "CONNECT_PRIORITY_LIST", "macs": macs})
 
