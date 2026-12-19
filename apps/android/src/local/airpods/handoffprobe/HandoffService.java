@@ -58,6 +58,7 @@ public final class HandoffService extends Service {
     private static final int NOTIFICATION_ID = 42;
     private static final int AUTO_START_BLOCKED_NOTIFICATION_ID = 43;
     private static final long AUTO_START_CONNECT_DELAY_MS = 800L;
+    private boolean syncOnly;
     private volatile SessionMode mode = SessionMode.CONTROL_ONLY;
     private volatile String pendingListeningModeLabel = "";
     private volatile String lastNotificationSignature = "";
@@ -273,13 +274,13 @@ public final class HandoffService extends Service {
             } else if (audioYieldPending) {
                 handoff = "正在让出音频（等待系统断开）";
             } else {
-                handoff = service.keepLocal ? "运行中（保持在本机）" : "运行中（随播放交接）";
+                handoff = service.syncOnly ? "仅同步播放状态（实验）" : service.keepLocal ? "运行中（保持在本机）" : "运行中（随播放交接）";
             }
         } else {
             handoff = "关闭（纯控制模式）";
         }
         return new SessionStatus(targetAddress, mode, true, ready, ctrl, handoff, service.handoffNotice, audioYielded, audioYieldPending,
-                !ready && mode == SessionMode.AUTO_HANDOFF && CompanionLink.enabled(service, targetAddress));
+                !ready && !service.syncOnly && mode == SessionMode.AUTO_HANDOFF && CompanionLink.enabled(service, targetAddress), service.syncOnly);
     }
 
     /** Evaluates the shared domain StatusSummary for both home UI and persistent notification. */
@@ -374,6 +375,41 @@ public final class HandoffService extends Service {
         }
     }
 
+    static boolean syncOnlyEnabled(Context context, String address) {
+        return address != null && !address.isEmpty() && context.getSharedPreferences("devices", MODE_PRIVATE)
+                .getBoolean("syncOnly." + address, false);
+    }
+
+    static void setSyncOnly(Context context, String address, boolean enabled) {
+        if (address == null || address.isEmpty()) return;
+        context.getSharedPreferences("devices", MODE_PRIVATE).edit().putBoolean("syncOnly." + address, enabled).apply();
+        HandoffService service = current;
+        if (service != null && !service.stopped && service.deviceConfig != null
+                && address.equalsIgnoreCase(service.deviceConfig.target)) service.changeSyncOnly(enabled);
+    }
+
+    private void changeSyncOnly(boolean enabled) {
+        if (syncOnly == enabled) return;
+        ++routingModeGeneration;
+        syncOnly = enabled;
+        clearAudioSource();
+        cancelPendingHandoffCheck();
+        cancelYieldCooldown();
+        handler.removeCallbacks(idleRelease);
+        handler.removeCallbacks(pendingFallbackConnect);
+        fallback.reset();
+        audioLink.reset();
+        peerPolicy.reset();
+        policy.clearPendingTake();
+        earDetectionPolicy.reset();
+        earPausedPlayers.clear();
+        owns = null;
+        lastMediaState = null;
+        handoffNotice = "";
+        announcePeers();
+        updateForegroundNotification();
+    }
+
     static boolean keepLocalEnabled(android.content.Context context, String address) {
         return !address.isEmpty() && context.getSharedPreferences("devices", MODE_PRIVATE)
                 .getBoolean("keepLocal." + address, false);
@@ -396,7 +432,7 @@ public final class HandoffService extends Service {
     }
 
     private void activateKeepLocal() {
-        if (!keepLocal || !mode.allowsRouting()) return;
+        if (syncOnly || !keepLocal || !mode.allowsRouting()) return;
         cancelPendingRemoteRelease();
         cancelTakeoverGrace();
         cancelYieldCooldown();
@@ -413,7 +449,7 @@ public final class HandoffService extends Service {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null) return false;
         if (!service.deviceConfig.target.equalsIgnoreCase(targetAddress)) return false;
-        if (!service.mode.allowsRouting()) return false;
+        if (service.syncOnly || !service.mode.allowsRouting()) return false;
         if (!service.controlSession.isReady()) {
             if (!service.fallbackAllowed() || service.audioMonitor.snapshot(targetAddress).a2dpState
                     != SamsungAudioSnapshot.ConnectionState.DISCONNECTED) return false;
@@ -439,7 +475,7 @@ public final class HandoffService extends Service {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null) return false;
         if (!service.deviceConfig.target.equalsIgnoreCase(targetAddress)) return false;
-        if (!service.mode.allowsRouting() || service.controlSession.isReady()) return false;
+        if (service.syncOnly || !service.mode.allowsRouting() || service.controlSession.isReady()) return false;
         if (!service.fallbackAllowed() || service.audioMonitor.snapshot(targetAddress).a2dpState
                 != SamsungAudioSnapshot.ConnectionState.CONNECTED) return false;
         service.handler.removeCallbacks(service.idleRelease);
@@ -471,6 +507,8 @@ public final class HandoffService extends Service {
     }
     private final SamsungAudioMonitor.Listener audioMonitorListener = new SamsungAudioMonitor.Listener() {
         @Override public void onAudioSnapshotChanged(SamsungAudioSnapshot snapshot) {
+            if (syncOnly && !stopped && current == HandoffService.this && mode.allowsRouting()
+                    && controlSession.isReady()) mediaInformation(hasSyncedPlayback());
             updateForegroundNotification();
         }
         @Override public void onA2dpStateChanged(String address, int state) {
@@ -508,6 +546,10 @@ public final class HandoffService extends Service {
         @Override public void onAudioModeChanged(int audioMode) {
             log("AUDIO_MODE " + audioMode);
             if (!mode.allowsRouting()) return;
+            if (syncOnly) {
+                if (controlSession.isReady()) mediaInformation(hasSyncedPlayback());
+                return;
+            }
             if (isCallAudioMode(audioMode)) {
                 handler.removeCallbacks(idleRelease);
                 if (controlSession.isReady()) take("call");
@@ -603,26 +645,20 @@ public final class HandoffService extends Service {
                             ? "正在等待上一次模式确认，请稍后再试"
                             : "未能发送聆听模式切换请求");
         }
+        if (service.syncOnly || !service.mode.allowsRouting()) {
+            return ShortcutActionPolicy.Result.failure(service.syncOnly ? "仅同步播放状态，已停用主动切换" : "自动交接未开启");
+        }
         if (action == ShortcutActionPolicy.Action.MANUAL_HANDOFF) {
-            if (!service.mode.allowsRouting()) {
-                return ShortcutActionPolicy.Result.failure("自动交接未开启");
-            }
             return manualHandoff(targetAddress)
                     ? ShortcutActionPolicy.Result.success("已请求切到本机")
                     : ShortcutActionPolicy.Result.failure("当前无法切到本机");
         }
         if (action == ShortcutActionPolicy.Action.MANUAL_YIELD) {
-            if (!service.mode.allowsRouting()) {
-                return ShortcutActionPolicy.Result.failure("自动交接未开启");
-            }
             return manualYield(targetAddress)
                     ? ShortcutActionPolicy.Result.success("已请求让出音频")
                     : ShortcutActionPolicy.Result.failure("当前状态不支持手动让出");
         }
         if (action == ShortcutActionPolicy.Action.TOGGLE_KEEP_LOCAL) {
-            if (!service.mode.allowsRouting()) {
-                return ShortcutActionPolicy.Result.failure("自动交接未开启");
-            }
             if (!service.controlSession.isReady()) {
                 return ShortcutActionPolicy.Result.failure("控制通道未就绪");
             }
@@ -692,7 +728,7 @@ public final class HandoffService extends Service {
     static void setKeepLocalFromNotification(String address, boolean enabled) {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null
-                || !service.deviceConfig.target.equals(address) || !service.mode.allowsRouting()
+                || !service.deviceConfig.target.equals(address) || service.syncOnly || !service.mode.allowsRouting()
                 || !service.controlSession.isReady()) return;
         setKeepLocal(service, address, enabled);
     }
@@ -744,7 +780,7 @@ public final class HandoffService extends Service {
         for (StatusSummary.NotificationAction action : actions) {
             sig.append('|').append(action.kind).append(':').append(action.label).append(':').append(action.listeningMode);
         }
-        boolean showRouting = status.channelReady && status.mode.allowsRouting();
+        boolean showRouting = !syncOnly && status.channelReady && status.mode.allowsRouting();
         sig.append('|').append(targetAddress).append('|').append(showRouting).append('|').append(keepLocal);
         String signature = sig.toString();
         if (signature.equals(lastNotificationSignature)) {
@@ -812,6 +848,7 @@ public final class HandoffService extends Service {
         }
         if (deviceConfig == null) controlSession.begin(requested.target);
         deviceConfig = merged;
+        syncOnly = syncOnlyEnabled(this, deviceConfig.target);
         keepLocal = keepLocalEnabled(this, deviceConfig.target);
         earAutoPause = earAutoPauseEnabled(this, deviceConfig.target);
         autoStartedSession = intent.getBooleanExtra(EXTRA_AUTO_STARTED, false);
@@ -894,7 +931,7 @@ public final class HandoffService extends Service {
         HandoffService service = current;
         if (service != null && !service.stopped && service.autoStartedSession
                 && service.deviceConfig != null && service.deviceConfig.target.equalsIgnoreCase(targetAddress)) {
-            if (service.mode.allowsRouting() && CompanionLink.enabled(service, targetAddress)) return;
+            if (!service.syncOnly && service.mode.allowsRouting() && CompanionLink.enabled(service, targetAddress)) return;
             service.stopSelf();
         }
     }
@@ -972,7 +1009,7 @@ public final class HandoffService extends Service {
 
     private boolean fallbackAllowed() {
         return !stopped && current == this && target != null && deviceConfig != null
-                && mode.allowsRouting() && !controlSession.isReady() && !audioLink.isYielded()
+                && !syncOnly && mode.allowsRouting() && !controlSession.isReady() && !audioLink.isYielded()
                 && audioMonitor != null && !inCallAudioMode() && playbackWatch != null
                 && playbackWatch.isActive() && CompanionLink.enabled(this, deviceConfig.target);
     }
@@ -1014,7 +1051,7 @@ public final class HandoffService extends Service {
         if (decision == RoutingPolicy.TakeDecision.TAKE) {
             setHandoffNotice("");
             take(reason);
-        } else if (decision == RoutingPolicy.TakeDecision.SKIP) {
+        } else if (!syncOnly && decision == RoutingPolicy.TakeDecision.SKIP) {
             setHandoffNotice("目标输出未指向此耳机，已保留当前播放（可手动切换）");
             log("TAKE skipped; target-output-not-confirmed routeState=" + audioState.routeState
                     + " mediaAvailable=" + audioState.mediaOutputAvailable);
@@ -1174,7 +1211,7 @@ public final class HandoffService extends Service {
         if (stopped) return;
         int[] ear = EarDetectionPolicy.parse(data);
         if (ear != null) {
-            boolean allowMedia = mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()
+            boolean allowMedia = !syncOnly && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()
                     && playbackWatch != null && playbackWatch.isActive()
                     && audioMonitor != null && deviceConfig != null
                     && SamsungAudioPolicy.isTargetOutputConfirmed(audioMonitor.snapshot(deviceConfig.target));
@@ -1192,7 +1229,7 @@ public final class HandoffService extends Service {
             }
         }
         Boolean ownership = RoutingPackets.ownershipEvent(data, data.length);
-        if (ownership != null && mode.allowsRouting() && !audioLink.isYielded()) {
+        if (!syncOnly && ownership != null && mode.allowsRouting() && !audioLink.isYielded()) {
             Boolean previous = owns;
             owns = ownership;
             log("OWNERSHIP " + ownership);
@@ -1209,7 +1246,7 @@ public final class HandoffService extends Service {
                 release("ownership-loss", false);
             }
         }
-        SmartRouting.Message message = RoutingPackets.header(data, data.length, 0x11)
+        SmartRouting.Message message = !syncOnly && RoutingPackets.header(data, data.length, 0x11)
                 ? SmartRouting.decode(data) : null;
         if (mode.allowsRouting() && message != null && peerMac.equalsIgnoreCase(message.sender)
                 && (connectedHosts == null || connectedHosts.contains(message.sender))) {
@@ -1261,6 +1298,10 @@ public final class HandoffService extends Service {
             if (!peerMac.equalsIgnoreCase(sourceMac)) selectPeer(sourceMac);
             lastActiveSourceMac = sourceMac;
             boolean discoveredPeer = peers.add(sourceMac);
+            if (syncOnly) {
+                if (discoveredPeer) announcePeers();
+                return;
+            }
             if (keepLocal && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()) {
                 // A peer that unlocks a pending play starts the claim, not its retry.
                 if (discoveredPeer && policy.isPending()) finishPendingTake("audio-source-peer");
@@ -1389,6 +1430,10 @@ public final class HandoffService extends Service {
             log("TAKE skipped; mode=" + mode + " reason=" + reason);
             return;
         }
+        if (syncOnly) {
+            mediaInformation(hasSyncedPlayback());
+            return;
+        }
         log("TAKE reason=" + reason + " owns=" + owns + " source=" + sourceMac + " type=" + sourceType);
         boolean enablingPin = "keep-local-enable".equals(reason);
         boolean pinOnly = enablingPin || "keep-local".equals(reason);
@@ -1474,6 +1519,11 @@ public final class HandoffService extends Service {
     private void mediaInformation(boolean active, boolean pinOnly) {
         if (!mode.allowsRouting()) return;
         active = active && !audioLink.isYielded();
+        // Publish only local media routed to this headset, never calls or speaker playback.
+        if (syncOnly && active) {
+            active = audioMonitor != null && deviceConfig != null && !inCallAudioMode()
+                    && SamsungAudioPolicy.isTargetOutputConfirmed(audioMonitor.snapshot(deviceConfig.target));
+        }
         if (Boolean.valueOf(active).equals(lastMediaState)) return;
         if (BluetoothAdapter.checkBluetoothAddress(selfMac) && !peers.isEmpty()) {
             lastMediaState = active;
@@ -1495,7 +1545,7 @@ public final class HandoffService extends Service {
             log("RELEASE skipped mode=" + mode + " reason=" + reason);
             return;
         }
-        if (audioLink.isYielded() || inCallAudioMode()) return;
+        if (syncOnly || audioLink.isYielded() || inCallAudioMode()) return;
         if (keepLocal) {
             // Ignore peer chatter. Only a confirmed loss during local playback warrants one retry.
             log("KEEP_LOCAL blocked release reason=" + reason);
@@ -1559,7 +1609,7 @@ public final class HandoffService extends Service {
     }
 
     private boolean profileAction(BluetoothProfile profile, String method) {
-        if (!mode.allowsRouting()) {
+        if (syncOnly || !mode.allowsRouting()) {
             log("PROFILE " + method + " skipped; mode=" + mode);
             return false;
         }

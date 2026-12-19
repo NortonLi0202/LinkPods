@@ -58,7 +58,7 @@ public final class WidgetStatePolicy {
                     "保持本机");
         }
 
-        boolean routingEnabled = session.mode.allowsRouting();
+        boolean routingEnabled = session.mode.allowsRouting() && !session.syncOnly;
         boolean listeningReady = session.channelReady && earbud != null && earbud.ready;
         Integer currentMode = listeningReady ? earbud.value(EarbudCommands.LISTENING_MODE) : null;
 

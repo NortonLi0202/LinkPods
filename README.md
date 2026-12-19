@@ -4,7 +4,7 @@
 
 **LinkPods** 是面向 Android 的 AirPods 伴侣应用，重点适配三星 Galaxy 与 One UI。它通过 AACP 控制耳机，并可根据播放状态尝试与其他设备交接音频。
 
-> **当前状态**：当前版本为 **v2.0 / build200（`lp.pods`）**。详见 [v2.0 版本说明](docs/release/v2.0.md) 与 [GitHub Release](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0)。Git 仅收录源码及必要构建资源，不收录旧实验历史、APK、私钥或设备日志。独立控制会话（`CONTROL_ONLY`）、路由副作用隔离、双向智能路由与多设备对端切换、Halo 界面与 3D 展示、三星 OHO+ 快捷方式/小组件、入耳检测与前台 BLE 电量补充等均已完成源码实现与主机测试；耳机实际听感、多设备长稳、通话恢复及逐型号/逐固件真机验收（以 `SM-X810` 为首轮基线）仍有未闭环项，详见 [已知问题与验收矩阵](docs/issues/README.md)。
+> **当前状态**：当前开发版为 [v2.1 / build210](docs/release/v2.1.md)。应用层 `build-app --local-3d` 直连包不含 Root 或桥接；Windows 完整 3D 构建保留临时 Root 与兼容桥接，并包含 `SM-X810 / X810ZCS6EZK1` 精确适配。最新公开版为 **v2.0 / build200（`lp.pods`）**。详见 [v2.0 版本说明](docs/release/v2.0.md) 与 [GitHub Release](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0)。Git 仅收录源码及必要构建资源，不收录旧实验历史、APK、私钥或设备日志。独立控制会话（`CONTROL_ONLY`）、路由副作用隔离、双向智能路由与多设备对端切换、Halo 界面与 3D 展示、三星 OHO+ 快捷方式/小组件、入耳检测与前台 BLE 电量补充等均已完成源码实现与主机测试；耳机实际听感、多设备长稳、通话恢复及逐型号/逐固件真机验收（以 `SM-X810` 为首轮基线）仍有未闭环项，详见 [已知问题与验收矩阵](docs/issues/README.md)。
 
 ## 第一次使用
 
@@ -13,6 +13,18 @@
 **系统能播放、应用能控制耳机、两台设备能切换音频需要分别确认。** 如果看到“直连握手未完成”，请先查看[连接诊断](docs/adapters.md)或前往应用内「设置 → 关于 → 开发者选项」。这条提示无法单独说明失败原因。
 
 [新设备免 Root 上手与系统共存方案](docs/design/rootless-airpods.md)记录了免 Root 分层设计与后续提案（厂商接口复用与对话感知音量平滑仍在规划中）。
+
+### 开发者选项怎么选
+
+无论是否有 Root，都先尝试「连接耳机（仅控制）」。只看电量和调降噪时，保持自动交接和实验开关关闭即可。需要跨设备切换时，允许通知使用权并打开首页「自动切换设备」。
+
+| 设备情况 | 选择建议 |
+| --- | --- |
+| 已有 Root | 直连或桥接通道已就绪时，使用普通自动交接。无需再开免 Root 交接实验。 |
+| 没有 Root | 直连可用时同上。控制通道不可用且页面提供免 Root 交接实验时，才考虑启用。它可能在暂停后断开蓝牙音频，不能恢复降噪控制。 |
+| 有临时 Root 适配 | 直连可用时无需额外操作。只有明确提示协议不支持时才考虑兼容桥接。适配取决于安装包、固件和蓝牙模块，临时 Root 需单独确认。 |
+
+前台 BLE 广播电量只补充缺失的估算值。**v2.1 开发中功能**「仅同步播放状态」按耳机保存，默认关闭。启用后仍使用 Smart Routing 通告设备和播放状态，停用主动切换、暂停与断连，不能保证 iPhone 会自动让出音频。已发布的 v2.0 不含这个开关。
 
 ## 核心特性
 
@@ -38,11 +50,14 @@ python tools/project.py test
 
 macOS 可运行 `python tools/project.py build-app` 编译 Java、DEX 和资源，生成仅供检查的未签名应用层 APK。环境和依赖准备见 [macOS 应用层开发](CONTRIBUTING.md#macos-应用层开发)。
 
-Windows 完整构建 APK 另需 Android SDK/NDK/JDK、固定版本的本地二进制依赖及本地签名配置（这些文件不纳入 Git，也不会隐式下载），完整步骤见 [CONTRIBUTING.md](CONTRIBUTING.md)：
+Windows 本地 v2.1 有两种 3D 构建，详情见 [构建说明](docs/release/v2.1.md)：
 
 ```powershell
 python tools/project.py check --with-local-inputs
-& .\apps\android\build.ps1
+# 应用层直连包，未签名，不含 Root/桥接
+python tools/project.py build-app --sdk $env:ANDROID_HOME --local-3d
+# Windows 完整签名构建，保留临时 Root/兼容桥接以及 EZK1 精确适配
+powershell -ExecutionPolicy Bypass -File apps\android\build.ps1 -Local3D
 ```
 
 ## 目录结构

@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "module_name": "libbluetooth_jni.so",
+  "module_path": "/apex/com.android.bt/lib64/libbluetooth_jni.so",
+  "file_sha256": "0618d2e8d60da2082054741280c137aba8274cc140d6609a14d3eb6e21b751e6",
+  "build_id": {
+    "offset": 856,
+    "hex": "29e946a50624e07ad37fff9b8498194d"
+  },
+  "functions": {
+    "l2cap": {
+      "offset": 9871044,
+      "prologue": "5f2403d55e8600f83f2303d5ff4301d1fd7b03a9f32300f9fdc30091f30300aa"
+    },
+    "sdp": {
+      "offset": 4388172,
+      "prologue": "5f2403d55e8600f83f2303d5fd7bbda9f50b00f9f44f02a9fd030091534a00d0"
+    }
+  },
+  "offsets": {
+    "ccb_lcb": 64,
+    "ccb_rcb": 88,
+    "rcb_wire_psm": 4,
+    "rcb_preferred_mode": 120,
+    "lcb_address": 56
+  },
+  "aacp_psm": 4097,
+  "ertm_mode": 3,
+  "provenance": {
+    "input_elf": "libbluetooth_jni.so (local input, not distributed)",
+    "input_size": 14423536,
+    "generated_at_utc": "2026-12-19T04:05:00Z",
+    "scope": "SM-X810 X810ZCS6EZK1 exact profile; function entry points from the module's embedded debug symbols; structure offsets and SDP layout cross-checked against the reference profile and new function disassembly; temporary Root and native bridge preparation verified on device, audio handoff not yet verified"
+  },
+  "sdp_identity": {
+    "max_records": 64,
+    "attribute_count_offset": 8,
+    "attributes_offset": 16,
+    "records_offset": 14628464,
+    "record_handle_offset": 0,
+    "record_stride": 1216,
+    "record_count_offset": 14628460,
+    "attribute_type_offset": 18,
+    "max_attributes": 50,
+    "attribute_id_offset": 16,
+    "attribute_length_offset": 0,
+    "attribute_value_pointer_offset": 8,
+    "primary_handle_offset": 14628456,
+    "attribute_stride": 24
+  }
+}

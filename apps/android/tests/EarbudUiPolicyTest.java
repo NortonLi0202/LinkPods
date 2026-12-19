@@ -6,6 +6,15 @@ public final class EarbudUiPolicyTest {
         if (!condition) throw new AssertionError(message);
     }
     public static void main(String[] args) {
+        ConnectionPolicy.Snapshot bridge = new ConnectionPolicy.Snapshot("A", ConnectionPolicy.Phase.BRIDGE_READY, "", true);
+        expect(EarbudUiPolicy.bridgeStatus(bridge).contains("正在使用"), "ready bridge supersedes previous failure");
+        SessionStatus auto = new SessionStatus("A", SessionMode.AUTO_HANDOFF, true, true, "", "");
+        expect(EarbudUiPolicy.setupHint(bridge, auto, true, false, true).contains("待命"), "fallback is dormant when ready");
+        expect(EarbudUiPolicy.setupHint(bridge, auto, true, true, true).contains("仅同步"), "sync only overrides fallback");
+        expect(EarbudUiPolicy.setupHint(bridge, auto, false, false, false).contains("通知使用权"), "missing permission");
+        ConnectionPolicy.Snapshot io = new ConnectionPolicy.Snapshot("A", ConnectionPolicy.Phase.FAILED, "", false);
+        expect(EarbudUiPolicy.bridgeStatus(io).contains("未确认"), "ordinary failure is inconclusive");
+        expect(EarbudUiPolicy.setupHint(io, null, false, false, false).contains("重试"), "retry ordinary failure");
         expect(!EarbudUiPolicy.canWrite(false, 2, false), "disconnected observations cannot enable writes");
         expect(!EarbudUiPolicy.canWrite(true, null, false), "unknown settings cannot enable writes");
         expect(!EarbudUiPolicy.canWrite(true, 2, true), "pending commands cannot be resubmitted");
