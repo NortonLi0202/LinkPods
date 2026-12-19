@@ -6,6 +6,7 @@ final class PeerRoutingPolicy {
     private Boolean playing;
     private boolean callActive;
     void reset() { playing = null; callActive = false; }
+    boolean isCallActive() { return callActive; }
     boolean receive(Map<String,Object> fields, boolean localActive) {
         Object state=fields.get("hostStreamingState"), score=fields.get("otherDeviceAudioCategory");
         if (state instanceof String && score instanceof Number) {

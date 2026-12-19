@@ -22,6 +22,13 @@ public final class PeerRoutingTest {
         expect(p.receive(report("example.media.player",true,301),true),"explicit phone replay gives it the audio");
         expect(!p.receive(report("example.media.player",true,301),true),"same still-playing report cannot fight new tablet intent");
         expect(p.receive(report("com.apple.TelephonyUtilities",true,501),true),"phone call can always preempt media");
+        expect(p.isCallActive(),"phone call sets active call state");
+        expect(!p.receive(report("example.media.player",true,301),true),"media report clears call state without re-yielding");
+        expect(!p.isCallActive(),"media category clears call active state");
+        expect(p.receive(report("com.apple.TelephonyUtilities",true,501),true),"subsequent call re-arms call active state");
+        expect(p.isCallActive(),"call active restored");
+        expect(!p.receive(report("com.apple.TelephonyUtilities",false,501),true),"call stop clears call active state");
+        expect(!p.isCallActive(),"call stop resets call active");
         expect(p.receive(hijack("ReverseBannerTapped"),true),"explicit manual reverse is honored");
         byte[] fixture = hex("04000400110003eeddccbbaa7e0001e65b536d617274526f7574696e674b657953686f774e65617262795549014a6c6f63616c73636f7265312d0146726561736f6e4848696a61636b763251617564696f526f7574696e6753636f7265a25f617564696f526f7574696e675365744f776e657273686970546f46616c7365014b72656d6f746573636f7265a2");
         SmartRouting.Message decoded = SmartRouting.decode(fixture);
@@ -61,6 +68,31 @@ public final class PeerRoutingTest {
         chatter.receive(malformed, true);
         expect(!chatter.receive(report("tv.danmaku.bilianime", true, 301), true),
             "an unrecognized streaming state cannot manufacture a stop");
+        // Extended Apple OPACK coverage: 0xEF endless dict, 0x36 float64, 0xD2 array, 0x74 bytes, 0x03 terminator.
+        byte[] extBody = hex("01ef"
+            + "52686f737453747265616d696e675374617465" + "43594553"
+            + "586f74686572446576696365417564696f43617465676f7279" + "312d01"
+            + "4869646c6554696d65" + "36000000000000d03f"
+            + "4463617073" + "d2090a"
+            + "43726177" + "74deadbeef"
+            + "03");
+        byte[] extWire = new byte[14 + extBody.length];
+        extWire[0] = 4; extWire[2] = 4; extWire[4] = 0x11;
+        extWire[6] = 0x03; extWire[7] = (byte)0xee; extWire[8] = (byte)0xdd;
+        extWire[9] = (byte)0xcc; extWire[10] = (byte)0xbb; extWire[11] = (byte)0xaa;
+        extWire[12] = (byte)(extBody.length & 255); extWire[13] = (byte)((extBody.length >> 8) & 255);
+        System.arraycopy(extBody, 0, extWire, 14, extBody.length);
+        SmartRouting.Message extMsg = SmartRouting.decode(extWire);
+        expect(extMsg != null && "YES".equals(extMsg.fields.get("hostStreamingState"))
+            && Long.valueOf(301L).equals(extMsg.fields.get("otherDeviceAudioCategory"))
+            && Double.valueOf(0.25).equals(extMsg.fields.get("idleTime"))
+            && extMsg.fields.get("caps") instanceof List
+            && extMsg.fields.get("raw") instanceof byte[],
+            "extended Apple OPACK endless dict, float64, array, and raw bytes decode cleanly");
+        // Unterminated 0xEF endless dict must be rejected cleanly.
+        byte[] unterminated = Arrays.copyOf(extWire, extWire.length - 1);
+        unterminated[12] = (byte)((extBody.length - 1) & 255);
+        expect(SmartRouting.decode(unterminated) == null, "unterminated endless OPACK dict rejected");
         System.out.println("PASS: stale retry versus real phone replay/call/manual routing and sanitized OPACK decoding");
     }
     static void expectRequest(byte[] wire, String target, String reason, boolean nearby) {

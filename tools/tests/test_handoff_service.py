@@ -1013,6 +1013,7 @@ public class HandoffLifecycleTest {
    case "notification-routing":notificationRouting();break;
    case "keep-local-pending":keepLocalPending();break;
    case "keep-local":keepLocal();break;
+  case "keep-local-remote-call":keepLocalRemoteCall();break;
    case "keep-local-Speaker":keepLocalSpeaker();break;
    case "keep-local-Idle":keepLocalIdle();break;
    case "keep-local-PeerFirst":keepLocalPeerFirst();break;
@@ -1762,6 +1763,56 @@ public class HandoffLifecycleTest {
   expect(!((AudioLinkPolicy)get(f.service,"audioLink")).isYielded(),"enable clears yielded suppression");
   f.service.onDestroy();
  }
+ static byte[] peerMediaWire(boolean playing, int category) {
+  byte[] wire = RoutingPackets.mediaInformation(PEER, PEER, playing);
+  wire[4] = 0x11;
+  // mediaInformation encodes category 301 as 31 2d 01 when playing, 100 as 30 64 when idle.
+  if (playing && category == 501) {
+   wire[wire.length - 2] = (byte) (501 & 255);
+   wire[wire.length - 1] = (byte) ((501 >> 8) & 255);
+  } else if (!playing && category == 501) {
+   byte[] extended = Arrays.copyOf(wire, wire.length + 1);
+   extended[12] = (byte) ((extended.length - 14) & 255);
+   extended[13] = (byte) (((extended.length - 14) >> 8) & 255);
+   extended[extended.length - 3] = 0x31;
+   extended[extended.length - 2] = (byte) (501 & 255);
+   extended[extended.length - 1] = (byte) ((501 >> 8) & 255);
+   return extended;
+  }
+  return wire;
+ }
+ static void keepLocalRemoteCall()throws Exception{
+  // Order A: AUDIO_SOURCE(type=1) arrives before ownership=false.
+  HandoffFixture f=new HandoffFixture();
+  MediaController player=f.autoTake();
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  long before=f.claims();
+  f.audioSource(f.probe,3,1);
+  f.probe.listener.packet(RoutingPackets.ownership(false));
+  expect(player.paused==0 && f.disconnects==0 && f.claims()==before,
+   "keepLocal skips reclaim when peer call AUDIO_SOURCE precedes ownership-loss");
+  // After peer call ends and regular media returns, keepLocal still performs its single retry.
+  f.audioSource(f.probe,3,2);
+  expect(f.claims()==before+1,"keepLocal resumes normal media retry after remote call ends");
+  f.service.onDestroy();
+
+  // Order B: 0x11 category=501 arrives before ownership=false and AUDIO_SOURCE(type=1).
+  AapProbe.created.clear();
+  HandoffFixture f2=new HandoffFixture();
+  MediaController player2=f2.autoTake();
+  HandoffService.setKeepLocal(f2.service,TARGET,true);
+  long before2=f2.claims();
+  f2.probe.listener.packet(peerMediaWire(true,501));
+  f2.probe.listener.packet(RoutingPackets.ownership(false));
+  f2.audioSource(f2.probe,3,1);
+  expect(player2.paused==0 && f2.disconnects==0 && f2.claims()==before2,
+   "keepLocal skips reclaim when peer 0x11 category=501 precedes ownership-loss");
+  // Call stop clears PeerRoutingPolicy.isCallActive() so subsequent peer media can trigger retry.
+  f2.probe.listener.packet(peerMediaWire(false,501));
+  f2.audioSource(f2.probe,3,2);
+  expect(f2.claims()==before2+1,"clearing peer call state restores normal keepLocal media retry");
+  f2.service.onDestroy();
+ }
  static void remoteAudioSourceYieldsActivePlayback()throws Exception{
   AapProbe.failStart=false;AapProbe.created.clear();
   MediaSessionManager manager=new MediaSessionManager();
@@ -2162,6 +2213,9 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_keep_local(self):
         self.run_scenario('keep-local')
+
+    def test_keep_local_remote_call(self):
+        self.run_scenario('keep-local-remote-call')
 
     def test_takeover_grace_reclaims_once(self):
         self.run_scenario('takeover-grace-reclaim')

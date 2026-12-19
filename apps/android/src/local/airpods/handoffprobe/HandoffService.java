@@ -1262,6 +1262,11 @@ public final class HandoffService extends Service {
             lastActiveSourceMac = sourceMac;
             boolean discoveredPeer = peers.add(sourceMac);
             if (keepLocal && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()) {
+                // Never preempt an active phone call on the peer even when keepLocal is enabled.
+                if (sourceType == 1 || peerPolicy.isCallActive()) {
+                    log("KEEP_LOCAL skipped remote-call source=" + sourceMac);
+                    return;
+                }
                 // A peer that unlocks a pending play starts the claim, not its retry.
                 if (discoveredPeer && policy.isPending()) finishPendingTake("audio-source-peer");
                 else retryKeepLocal();
@@ -1444,6 +1449,10 @@ public final class HandoffService extends Service {
         return sourceType != 0 && !peerMac.isEmpty() && peerMac.equalsIgnoreCase(sourceMac);
     }
 
+    private boolean hasActivePeerCall() {
+        return sourceType == 1 && !peerMac.isEmpty() && peerMac.equalsIgnoreCase(sourceMac);
+    }
+
     private void finishTakeoverGrace() {
         takeoverGracePending = null;
         if (!ownershipLostDuringGrace) return;
@@ -1497,9 +1506,10 @@ public final class HandoffService extends Service {
         }
         if (audioLink.isYielded() || inCallAudioMode()) return;
         if (keepLocal) {
-            // Ignore peer chatter. Only a confirmed loss during local playback warrants one retry.
+            // Ignore peer chatter. Only a confirmed loss during local playback warrants one retry,
+            // and never fight an active phone call on the peer.
             log("KEEP_LOCAL blocked release reason=" + reason);
-            if ("ownership-loss".equals(reason)) retryKeepLocal();
+            if ("ownership-loss".equals(reason) && !hasActivePeerCall() && !peerPolicy.isCallActive()) retryKeepLocal();
             return;
         }
         ++yieldGeneration;
