@@ -70,8 +70,8 @@ def build():
             '--lib', ANDROID, '--output', d, d/'app.jar', lib)
         manifest = (APP/'AndroidManifest.xml').read_text(encoding='utf8')
         manifest = manifest.replace('package="lp.pods"', f'package="{PKG}"').replace(
-            'android:label="@string/app_name"', 'android:label="LinkPods Lab"').replace(
-            'android:versionName="1.3"', 'android:versionName="1.4-lab"')
+            'android:label="@string/app_name"', 'android:label="LinkPods Lab"')
+        manifest = re.sub(r'android:versionName="[^"]*"', 'android:versionName="1.4-lab"', manifest, count=1)
         manifest = manifest.replace('</manifest>',
             f'<instrumentation android:name="local.airpods.handoffprobe.ProfileProbe" android:targetPackage="{PKG}" /></manifest>')
         (d/'AndroidManifest.xml').write_text(manifest, encoding='utf8')

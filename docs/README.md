@@ -8,7 +8,7 @@
 
 | 想了解什么 | 先读 | 如何核实 |
 | --- | --- | --- |
-| 安装包有哪些功能 | [v1.2 说明](release/v1.2.md) | 安装包和[当前源码版本](../project.json)分开核对 |
+| 安装包有哪些功能 | [v2.0 说明](release/v2.0.md) | 安装包和[当前源码版本](../project.json)分开核对 |
 | 新设备能否免 Root 使用，如何借鉴 OPPO 和小米 | [上手与系统共存方案](design/rootless-airpods.md) | 区分现状、推断与提案，再看[验收场景](issues/README.md) |
 | 当前源码如何处理握手、播放和让出 | [行为规格](../SPEC.md)、[术语](../GLOSSARY.md) | 按[架构中的源码入口](../ARCHITECTURE.md)核对工作区代码及测试 |
 | 要修改交接规则 | [ADR-0001](adr/0001-galaxy-initiated-audio-handoff.md)、[ADR-0002](adr/0002-bidirectional-handoff-and-yielded-link.md) | 说明影响的模式、默认行为和例外，再更新测试与规格 |
@@ -23,8 +23,9 @@
 
 ## 版本发布与问题台账
 
-- [v1.3 开发版说明](release/v1.3.md) — build104，尚未发布
-- [v1.2 版本说明](release/v1.2.md) — 当前预发布版本（v1.2 / build103）说明与已知限制
+- [v2.0 版本说明](release/v2.0.md) — 当前正式发布版本（v2.0 / build200）说明与验收边界
+- [v1.3 开发归档](release/v1.3.md) — 未单独发布，已合并入 v2.0
+- [v1.2 版本说明](release/v1.2.md) — 历史预发布版本（v1.2 / build103）说明与已知限制
 - [v1.1 版本说明](release/v1.1.md) — 历史版本说明
 - [v1.0 版本说明](release/v1.0.md) — 历史版本说明
 - [已知问题与验收矩阵](issues/README.md) — 待验证场景与 `SM-X810` 真机验收矩阵
@@ -38,6 +39,11 @@
 
 ## 调研记录
 
+- [Apple Smart Routing 原生协议兼容性研究总览](research/apple-smart-routing.md)
+- [Apple AACP / OPACK 与 Smart Routing 协议规格与状态机](research/aacp-protocol.md)
+- [Android 免 Root 可行性突破研究（H1–H8）](research/rootless-feasibility.md)
+- [Smart Routing 自动化实验平台与离线实验报告](research/smart-routing-experiments.md)
+- [Apple Smart Routing 研究进度与交接账本](research/smart-routing-progress.md)
 - [小米 HyperOS 与 OPPO ColorOS 原生 AirPods 实现调研及可复用方案](research/xiaomi-oppo-airpods.md)
 - [开源 AirPods 智能路由调研](research/open-source-airpods-smart-routing.md)
 - [AirPods 跨设备交接市场调研](research/market-airpods-handoff.md)

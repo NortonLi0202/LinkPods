@@ -92,24 +92,24 @@ AirPods 的协议解析与控制逻辑**不在 Linux 内核中**，而位于 And
 
 ### 4.1 第一类：可直接落地的免 Root 代码改进（高确定性）
 
-1. **`AapProbe` 增加 `BluetoothSocket` 多签名隐藏构造器兜底与建链策略优化**（`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+1. **`AapProbe` 增加 `BluetoothSocket` 多签名隐藏构造器兜底与建链策略优化**（`[已合入 v2.0 源码并过主机测试，待真机验证]`）
    - **已实现**：[AapProbe.java](../../apps/android/src/local/airpods/handoffprobe/AapProbe.java) 在 `createL2capSocket` / `createInsecureL2capSocket` 抛出 `NoSuchMethodException` 时，按 Android 12–16 常见 5 种签名回退调用 `BluetoothSocket` 隐藏构造器（`TYPE_L2CAP = 3`、`PSM = 0x1001`、AAP UUID），并保留原有 `COMPATIBILITY_REQUIRED` 分类与 Root 边界；主机测试见 `tools/tests/test_aap_probe.py`。OPPO 优先 `secure=true` 的顺序调整仍待真机对照验证。
 
-2. **使用 SDP UUID 精准识别已配对 AirPods（替代按蓝牙名称猜测）**（`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+2. **使用 SDP UUID 精准识别已配对 AirPods（替代按蓝牙名称猜测）**（`[已合入 v2.0 源码并过主机测试，待真机验证]`）
    - **已实现**：[MainActivity.java](../../apps/android/src/local/airpods/handoffprobe/MainActivity.java) 新增 `hasAirPodsUuid`，首次选配已配对设备时优先匹配 Apple AAP UUID（`74ec2172-0bad-4d01-8f77-997b2be0722a` / `4715650b-5e9d-4ac2-b898-a4fc0aa5df78`，共享定义于 [AapPackets.java](../../apps/android/src/local/airpods/handoffprobe/AapPackets.java)），未命中再回退名称匹配；主机测试见 `tools/tests/test_main_activity.py`。型号能力门控仍严格以 AACP `INFORMATION` 字段为准（见 [docs/airpods-models.md](../airpods-models.md)）。
 
-3. **`EarbudCommands` 补齐 `0x34` 允许“关闭降噪（Off）”模式协议帧**（`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+3. **`EarbudCommands` 补齐 `0x34` 允许“关闭降噪（Off）”模式协议帧**（`[已合入 v2.0 源码并过主机测试，待真机验证]`）
    - **已实现**：[EarbudCommands.java](../../apps/android/src/local/airpods/handoffprobe/EarbudCommands.java)、[AirPodsModels.java](../../apps/android/src/local/airpods/handoffprobe/AirPodsModels.java) 与 [ControlSession.java](../../apps/android/src/local/airpods/handoffprobe/ControlSession.java) 已支持 `OFF_LISTENING_MODE = 0x34`；请求切 `MODE_OFF` 且当前会话尚未观察到 `0x34=1` 时自动前置发送 `04 00 04 00 09 00 34 01 00 00 00`；主机测试见 `apps/android/tests/EarbudCommandsTest.java`。
 
-4. **入耳检测暂停/续播防误触与对话感知音量平滑思路（应用层实现）**（入耳检测暂停/续播 `[已进入 v1.3 源码并过主机测试，待真机验证]`；对话感知应用层音量平滑 `[尚未实现]`）
+4. **入耳检测暂停/续播防误触与对话感知音量平滑思路（应用层实现）**（入耳检测暂停/续播 `[已合入 v2.0 源码并过主机测试，待真机验证]`；对话感知应用层音量平滑 `[尚未实现]`）
    - **已实现**：新增 [EarDetectionPolicy.java](../../apps/android/src/local/airpods/handoffprobe/EarDetectionPolicy.java)（解析 AACP `0x06` 报告、单耳在盒另一耳佩戴保持播放、记录自身暂停来源 + 60 秒续播阈值、首次基线不误触发），并经 [PlaybackWatch.java](../../apps/android/src/local/airpods/handoffprobe/PlaybackWatch.java)、[HandoffService.java](../../apps/android/src/local/airpods/handoffprobe/HandoffService.java) 与 [LinkPodsUi.java](../../apps/android/src/local/airpods/handoffprobe/LinkPodsUi.java) 按耳机提供默认关闭的可选开关（仅在 `AUTO_HANDOFF`、非通话、未让出且目标输出确认为当前耳机时生效，`CONTROL_ONLY` 永不主动暂停）；主机测试见 `apps/android/tests/EarDetectionPolicyTest.java` 与 `tools/tests/test_handoff_service.py`。
    - **待评估项**：对话感知（`CA_LEVEL_SPEAKING_START` / `STOP`）应用层 `AudioManager` 音量平滑压低与恢复仍待后续按需评估。
 
-5. **型号码参考补全、自动建链轻微延迟与 OEM 通道冲突诊断**（建链延迟与 OEM 通道占用诊断 `[已进入 v1.3 源码并过主机测试，待真机验证]`；AirPods Max 型号码纳入 `[尚未实现]`）
+5. **型号码参考补全、自动建链轻微延迟与 OEM 通道冲突诊断**（建链延迟与 OEM 通道占用诊断 `[已合入 v2.0 源码并过主机测试，待真机验证]`；AirPods Max 型号码纳入 `[尚未实现]`）
    - **已实现**：[HandoffService.java](../../apps/android/src/local/airpods/handoffprobe/HandoffService.java) / [ControlSession.java](../../apps/android/src/local/airpods/handoffprobe/ControlSession.java) / [AapProbe.java](../../apps/android/src/local/airpods/handoffprobe/AapProbe.java) 已对蓝牙事件自动启动的直连会话增加 800 ms 退避；[ConnectionPolicy.java](../../apps/android/src/local/airpods/handoffprobe/ConnectionPolicy.java) 已在重试后仍无握手回应或连接失败时明确提示可能是系统自带耳机服务占用了控制通道（主机测试见 `ConnectionPolicyTest.java`）。
    - **待验证项**：OPPO 原厂 `MODEL_MAP` 列出的 AirPods Max Lightning（`A2096`）与 USB-C（`A3184`），纳入 [AirPodsModels.java](../../apps/android/src/local/airpods/handoffprobe/AirPodsModels.java) 前仍须完成真机 `INFORMATION` 布局与实际能力验证。
 
-### 4.2 第二类：免 Root 降级层可借鉴方案（对应 [rootless-airpods.md](../design/rootless-airpods.md) N05，`[已进入 v1.3 源码并过主机测试，待真机验证]`）
+### 4.2 第二类：免 Root 降级层可借鉴方案（对应 [rootless-airpods.md](../design/rootless-airpods.md) N05，`[已合入 v2.0 源码并过主机测试，待真机验证]`）
 - **已实现**：新增 [BleBatteryParser.java](../../apps/android/src/local/airpods/handoffprobe/BleBatteryParser.java)、[BleBatteryPolicy.java](../../apps/android/src/local/airpods/handoffprobe/BleBatteryPolicy.java) 与前台按需扫描器 [BleBatteryScanner.java](../../apps/android/src/local/airpods/handoffprobe/BleBatteryScanner.java)（默认关闭，设置页按需开启并申请 `BLUETOOTH_SCAN` `neverForLocation`，默认启用软件过滤避开 HyperOS CAPod `#603` 硬件卸载过滤丢包，多副同型号冲突报 `AMBIGUOUS`、30 秒过期失效、切目标清空，绝不解锁降噪或交接）；主机测试见 `apps/android/tests/BleBatteryPolicyTest.java`。
 
 ### 4.3 第三类：明确不可复用 / 不可照搬的能力边界
