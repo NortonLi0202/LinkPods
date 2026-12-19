@@ -4,20 +4,21 @@
 
 **LinkPods** is an Android companion for AirPods, with a focus on Samsung Galaxy devices and One UI. It uses AACP for earbud controls and can request audio handoff between devices.
 
-> **Current Status**: The source tree targets **v1.3 / build104 (`lp.pods`)**, currently in development. The v1.2 prerelease APK and checksum are available from [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v1.2). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart-routing yield handling, and multi-generation model capability gating are implemented in source and covered by host tests; physical-device validation of actual earbud audio, bidirectional handoff, and cross-device stability (starting with the `SM-X810` baseline) is still pending. See [v1.2 Release Notes](docs/release/v1.2.md) and [Known Issues](docs/issues/README.md) for details.
+> **Current Status**: The current release is **v2.0 / build200 (`lp.pods`)**. See the [v2.0 Release Notes](docs/release/v2.0.md) and [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart routing with multi-device peer switching, the Halo UI with native 3D showcase, Samsung OHO+ shortcuts & widget, ear detection, and optional foreground BLE battery estimation are implemented in source and covered by host tests; physical-device validation of actual earbud audio, multi-device stability, call recovery, and per-model/firmware coverage (starting with the `SM-X810` baseline) still has open items tracked in [Known Issues](docs/issues/README.md).
 
 ## First use
 
-Pair AirPods in Android Bluetooth settings and check that audio plays through the earbuds. Grant Nearby devices access, verify the selected earbuds, then try control-only mode. No prior Root setup is required. Enable notification access for playback monitoring if you want automatic handoff.
+Pair AirPods in Android Bluetooth settings and check that audio plays through the earbuds. Follow the two-step onboarding in LinkPods to grant Nearby devices access and select your AirPods (Apple AAP SDP UUID matching is preferred so renamed AirPods are still recognized). No prior Root setup is required. Enable notification access for playback monitoring if you want automatic handoff.
 
-Bluetooth audio, AACP control and cross-device handoff require separate checks. A failed handshake alone does not establish a need for Root. The [design proposal in Chinese](docs/design/rootless-airpods.md) distinguishes the prerelease from work in progress and proposed BLE support.
+Bluetooth audio, AACP control and cross-device handoff require separate checks. A failed handshake alone does not establish a need for Root; diagnostics and developer controls live under **Settings → About → Developer Options**. See the [rootless onboarding & coexistence notes (Chinese)](docs/design/rootless-airpods.md) for architecture boundaries and future proposals.
 
 ## Features
 
-- **Adaptive Native UI**: Switches between tablet split-pane and phone single-column layouts based on window width, with light/dark themes, custom draggable noise-control capsules, pill toggles, and live Android media volume controls—presenting **Earbud Control**, **System Audio**, and **Auto Handoff** states separately.
-- **Decoupled Control & Handoff**: `CONTROL_ONLY` and `AUTO_HANDOFF` share a single AACP session. Users can connect, inspect status, and control noise modes without granting media-session notification access or enabling auto-handoff; switching or downgrading modes never pauses playback or drops an active A2DP link.
-- **Direct-First Connection & On-Demand Bridging**: Connects directly first without checking or requesting Root when direct access works. Exact-matched system adapters and existing Root reuse are only engaged on explicit compatibility gaps or manual bridge preparation; temporary Root always requires separate user confirmation.
-- **AACP Protocol Identification & Status Reporting**: Identifies supported AirPods generations from the dedicated AACP `INFORMATION` model field rather than Bluetooth display names and gates controls by each model's capability table. Unknown models (including AirPods Max, which is outside the pinned upstream registry) retain generic report-driven controls, and battery/setting states strictly distinguish *not yet read*, *pending confirmation*, and *unsupported*.
+- **Halo Consumer UI & Native 3D Showcase**: Four-screen layout (Home → Earbud Settings / Settings → Developer Options) adapting between tablet split-pane/side-sheet and phone single-column views, with light/dark themes, listening-mode Aura glow, interactive OpenGL ES 2.0 3D earbuds/case showcase, circular battery rings, draggable noise-control capsules, and a built-in user guide. Protocol diagnostics, bridge preparation, experimental features, and logs stay consolidated under Developer Options.
+- **Decoupled Control & Multi-Device Handoff**: `CONTROL_ONLY` and `AUTO_HANDOFF` share a single AACP session. Supports automatic peer switching across multiple connected devices based on the earbud connection list and active audio source, a per-earbud *Keep Local* toggle, expanded notification quick actions, optional ear-detection auto pause/resume (60s window), and an opt-in rootless dual-profile handoff fallback with an adjustable idle-release slider and one-tap yield.
+- **Samsung One Hand Operation+ Shortcuts & Pop-up Widget**: Built-in Android shortcuts, custom shortcut picker, and an AppWidget tailored for One UI Home Screen and One Hand Operation+ pop-ups to inspect battery and trigger noise control, handoff, or yield without leaving the current app.
+- **Direct-First Connection & On-Demand Bridging**: Connects directly first (with staged failure diagnostics, limited first-round I/O retry, 800 ms auto-connect backoff, and `BluetoothSocket` L2CAP fallback) without checking or requesting Root when direct access works. Exact-matched system adapters and existing Root reuse are only engaged on explicit compatibility gaps or manual bridge preparation; temporary Root always requires separate user confirmation.
+- **AACP Protocol Identification & Truthful Telemetry**: Identifies supported AirPods generations from the dedicated AACP `INFORMATION` model field and gates controls by each model's capability table, with automatic `0x34` off-mode unlock and an opt-in foreground BLE battery fallback (10% step estimates, off by default). Unknown models (including AirPods Max) retain generic report-driven controls, and battery/setting states strictly distinguish live values, pending confirmation, estimates, and unavailable items.
 
 ## Requirements
 
@@ -33,7 +34,9 @@ python tools/project.py check
 python tools/project.py test
 ```
 
-Building an APK additionally requires Android SDK/NDK/JDK, pinned local binary dependencies, and your own signing configuration (neither committed nor implicitly downloaded). See [CONTRIBUTING.md](CONTRIBUTING.md) for full steps:
+On macOS, `python tools/project.py build-app` compiles Java, DEX, and resources into an unsigned app-only APK for build verification (no native bridge or release signing; see [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+Building a full signed release APK on Windows additionally requires Android SDK/NDK/JDK, pinned local binary dependencies, and your own signing configuration (neither committed nor implicitly downloaded). See [CONTRIBUTING.md](CONTRIBUTING.md) for full steps:
 
 ```powershell
 python tools/project.py check --with-local-inputs
@@ -54,8 +57,8 @@ python tools/project.py check --with-local-inputs
 
 ## Documentation
 
-- [v1.3 Development Notes](docs/release/v1.3.md) — Keep audio local, notification controls and handshake diagnostics
-- [v1.2 Release Notes](docs/release/v1.2.md) — Changelog, installation notes, and current limitations
+- [v2.0 Release Notes](docs/release/v2.0.md) — Halo UI & 3D showcase, multi-device peer switching, Samsung OHO+ shortcuts/widget, and rootless improvements
+- [v1.2 Release Notes](docs/release/v1.2.md) — Historical prerelease notes
 - [Known Issues & Acceptance Matrix](docs/issues/README.md) — Open items and the `SM-X810` test matrix
 - [AirPods Models](docs/airpods-models.md) — AACP model registry and capability gating rules
 - [Architecture & Adapters](docs/adapters.md) — Direct-first connection decisions and adapter matching
