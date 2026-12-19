@@ -2383,11 +2383,11 @@ final class LinkPodsUi {
                 return info.versionName;
             }
         } catch (Exception ignored) {}
-        return "1.3";
+        return "2.0";
     }
 
     private String developerBuildLabel() {
-        long code = 104L;
+        long code = 200L;
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             if (info != null) code = info.getLongVersionCode();
