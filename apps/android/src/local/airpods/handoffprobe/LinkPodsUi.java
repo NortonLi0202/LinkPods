@@ -1334,7 +1334,13 @@ final class LinkPodsUi {
 
     // ---- Developer Options (All diagnostics, Root/bridge, experiments, session ops, logs)
 
+    private boolean directOnlyBuild() {
+        int id = activity.getResources().getIdentifier("linkpods_direct_only", "bool", activity.getPackageName());
+        return id != 0 && activity.getResources().getBoolean(id);
+    }
+
     private void buildDeveloperPageBody(LinearLayout body) {
+        boolean directOnly = directOnlyBuild();
         LinearLayout banner = horizontal();
         banner.setGravity(Gravity.TOP);
         banner.setBackground(t.rounded(t.warnTint, 22));
@@ -1379,17 +1385,21 @@ final class LinkPodsUi {
 
         addGroupTitle(body, "兼容桥接");
         devBridgeCard = createCard();
-        devActionRow(devBridgeCard, "检查 Root 与运行环境", "只读检查，不会准备桥接", t.accent, actions::checkEnvironment);
-        devActionRow(devBridgeCard, "准备兼容桥接", "仅在明确缺少系统兼容能力时需要；临时 Root 需单独确认", t.accent, actions::prepareBridge);
-        addDivider(devBridgeCard);
-        detach(environmentStatus);
-        environmentStatus.setBackground(t.rounded(t.surfaceSubtle, UiTheme.INNER_RADIUS_DP));
-        environmentStatus.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2);
-        ep.setMargins(dp(14), dp(12), dp(14), dp(14));
-        devBridgeCard.addView(environmentStatus, ep);
+        if (directOnly) {
+            titled(listRow(devBridgeCard), "此包仅支持直连", "未包含兼容桥接。无法直连时，系统蓝牙仍可单独使用。", t.ink);
+        } else {
+            devActionRow(devBridgeCard, "检查 Root 与运行环境", "仅用于排查兼容性，不会开启自动交接", t.accent, actions::checkEnvironment);
+            devActionRow(devBridgeCard, "准备兼容桥接", "仅在明确缺少系统兼容能力时需要；临时 Root 需单独确认", t.accent, actions::prepareBridge);
+            addDivider(devBridgeCard);
+            detach(environmentStatus);
+            environmentStatus.setBackground(t.rounded(t.surfaceSubtle, UiTheme.INNER_RADIUS_DP));
+            environmentStatus.setPadding(dp(14), dp(12), dp(14), dp(12));
+            LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2);
+            ep.setMargins(dp(14), dp(12), dp(14), dp(14));
+            devBridgeCard.addView(environmentStatus, ep);
+        }
         body.addView(devBridgeCard, cardMargin());
-        addFooterHint(body, "桥接仅使用精确匹配的兼容适配；临时 Root 需要单独确认，且会在应用数据目录写入运行文件。");
+        if (!directOnly) addFooterHint(body, "桥接仅使用精确匹配的兼容适配；临时 Root 需要单独确认，且会在应用数据目录写入运行文件。");
 
         if (CompanionLink.profileOnly() || Build.VERSION.SDK_INT >= 37) {
             addGroupTitle(body, "音频交接");
@@ -1709,7 +1719,7 @@ final class LinkPodsUi {
         capabilities = state;
         mediaGranted = mediaAllowed;
         if (devCapability != null) devCapability.setText(state == null || state.description == null ? "控制会话尚未启动" : state.description);
-        if (devBridge != null) devBridge.setText(state == null ? "尚未评估" : state.compatibilityRequired ? "需要兼容桥接" : "当前无需");
+        if (devBridge != null) devBridge.setText(directOnlyBuild() ? "此包仅支持直连" : EarbudUiPolicy.bridgeStatus(state));
         if (mediaFlag == null) {
             renderSettingsPermissions();
             renderDeveloperFlags();

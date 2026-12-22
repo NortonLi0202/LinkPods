@@ -6,6 +6,12 @@ public final class EarbudUiPolicyTest {
         if (!condition) throw new AssertionError(message);
     }
     public static void main(String[] args) {
+        ConnectionPolicy.Snapshot bridge = new ConnectionPolicy.Snapshot("A", ConnectionPolicy.Phase.BRIDGE_READY, "", true);
+        expect(EarbudUiPolicy.bridgeStatus(bridge).contains("正在使用"), "ready bridge supersedes previous failure");
+        ConnectionPolicy.Snapshot io = new ConnectionPolicy.Snapshot("A", ConnectionPolicy.Phase.FAILED, "", false);
+        expect(EarbudUiPolicy.bridgeStatus(io).contains("未确认"), "ordinary failure is inconclusive");
+        expect(EarbudUiPolicy.bridgeStatus(new ConnectionPolicy.Snapshot("A", ConnectionPolicy.Phase.DIRECT_READY, "", true))
+                .contains("直连可用"), "a live direct session supersedes historical compatibility evidence");
         expect(!EarbudUiPolicy.canWrite(false, 2, false), "disconnected observations cannot enable writes");
         expect(!EarbudUiPolicy.canWrite(true, null, false), "unknown settings cannot enable writes");
         expect(!EarbudUiPolicy.canWrite(true, 2, true), "pending commands cannot be resubmitted");
