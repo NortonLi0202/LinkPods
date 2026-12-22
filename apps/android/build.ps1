@@ -50,7 +50,7 @@ $probeResDir = Join-Path $probeRoot 'res'
 if ($Local3D -and !$RawOverlayDir) {
     $RawOverlayDir = Join-Path $probeProject '.local\pod3d\ar-res\raw'
     if (!$EarbudsScale) { $EarbudsScale = '0.825' }
-    if (!$OutputApkName) { $OutputApkName = 'LinkPods-v2.1-local-3D.apk' }
+    if (!$OutputApkName) { $OutputApkName = 'LinkPods-v2.0-SmartRouter-3D.apk' }
 }
 if ($RawOverlayDir) {
     $resolvedOverlay = [IO.Path]::GetFullPath($RawOverlayDir)
@@ -114,7 +114,7 @@ try {
 } finally { $probeZip.Dispose() }
 $probeAligned = Join-Path $probeBuild 'aligned.apk'
 Invoke-ProbeTool (Join-Path $probeTools 'zipalign.exe') @('-f','-p','4',$probeUnsigned,$probeAligned)
-$probeApk = Join-Path $probeBuild $(if ($OutputApkName) { $OutputApkName } else { 'LinkPods-v2.1.apk' })
+$probeApk = Join-Path $probeBuild $(if ($OutputApkName) { $OutputApkName } else { 'LinkPods-v2.0-SmartRouter.apk' })
 $probeOldStorePass=$env:LINKPODS_STORE_PASSWORD
 $probeOldKeyPass=$env:LINKPODS_KEY_PASSWORD
 try {
@@ -128,7 +128,7 @@ try {
 Invoke-ProbeTool (Join-Path $probeTools 'apksigner.bat') @('verify','--verbose',$probeApk)
 Invoke-ProbeTool 'python' @((Join-Path $probeProject 'tools\standalone_payload.py'),'--verify-apk',$probeApk)
 $probeBadging = & (Join-Path $probeTools 'aapt.exe') dump badging $probeApk
-if ($LASTEXITCODE -ne 0 -or !($probeBadging -match "package: name='lp.pods' versionCode='210' versionName='2.1'") -or ($probeBadging -match 'application-debuggable')) {
+if ($LASTEXITCODE -ne 0 -or !($probeBadging -match "package: name='lp.pods' versionCode='212' versionName='2.0'") -or ($probeBadging -match 'application-debuggable')) {
     throw 'Release APK metadata validation failed'
 }
 $probeBadging

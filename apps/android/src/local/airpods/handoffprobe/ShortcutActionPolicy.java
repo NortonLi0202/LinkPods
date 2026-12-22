@@ -55,7 +55,7 @@ public final class ShortcutActionPolicy {
         MANUAL_YIELD(
                 "manual_yield",
                 "让出音频",
-                "在免 Root 交接模式下主动让出耳机音频",
+                "在 Smart Router 模式下主动让出耳机音频",
                 "lp_earbuds",
                 -1),
         TOGGLE_KEEP_LOCAL(

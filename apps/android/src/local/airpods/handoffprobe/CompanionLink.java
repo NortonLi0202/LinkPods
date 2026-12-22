@@ -60,6 +60,7 @@ final class CompanionLink {
 
     private static void save(Activity a, String mac, boolean on) {
         a.getSharedPreferences(preferences(), 0).edit().putBoolean(mac, on).apply();
+        HandoffService.onSmartRouterChanged(mac, on);
         message(a, on ? "已开启，需运行自动交接" : "已关闭，保留系统关联");
     }
 

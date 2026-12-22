@@ -2,17 +2,17 @@
   "schema": 2,
   "name": "LinkPods",
   "product": {
-    "version": "2.1",
-    "version_code": 210,
+    "version": "2.0",
+    "version_code": 212,
     "package": "lp.pods",
     "source": "apps/android",
-    "artifact": "apps/android/build/release/LinkPods-v2.1-local-3D.apk"
+    "artifact": "apps/android/build/release/LinkPods-v2.0-SmartRouter.apk"
   },
-  "release_state": "v2_1_development",
+  "release_state": "v2_0_smart_router_development",
   "public_release": false,
   "goal_complete": false,
   "device_validation": "not_complete",
   "device_actions_authorized_by_this_workflow": false,
-  "release_notes": "docs/release/v2.1.md",
+  "release_notes": "docs/release/v2.0.md",
   "issues": "docs/issues/README.md"
 }

@@ -192,19 +192,14 @@ final class LinkPodsUi {
     private TextView devA2dp;
     private TextView devHeadset;
     private TextView devRoute;
-    private TextView devSetupTitle, devSetupHint;
-    private View devDelayBox;
     private TextView devCapability;
     private TextView devBridge;
     private TextView devMedia;
     private TextView devAutoStart;
     private LinearLayout devBridgeCard;
     private PodControls.GlassSwitch devBleSwitch;
-    private View devTakeRow, devYieldRow;
-    private PodControls.GlassSwitch syncOnlySwitch;
-    private TextView autoSwitchDescription;
-    private TextView devFallbackTitle;
-    private PodControls.GlassSwitch devFallbackSwitch;
+    private TextView devRouterTitle;
+    private PodControls.GlassSwitch devRouterSwitch;
     private PodControls.VolumeSlider devIdleSlider;
     private TextView devIdleValue;
     private TextView devIdleHint;
@@ -698,7 +693,6 @@ final class LinkPodsUi {
         hTitles.addView(text("自动切换设备", 17, t.ink, 650));
         TextView hSub = text("本机播放时自动连过来，暂停后交回其他设备", 12, t.muted, 400);
         hSub.setPadding(0, dp(3), dp(8), 0);
-        autoSwitchDescription = hSub;
         hTitles.addView(hSub);
         hHead.addView(hTitles, weight());
 
@@ -943,18 +937,14 @@ final class LinkPodsUi {
             devA2dp = null;
             devHeadset = null;
             devRoute = null;
-            devSetupTitle = devSetupHint = null;
-            devDelayBox = null;
             devCapability = null;
             devBridge = null;
             devMedia = null;
             devAutoStart = null;
             devBridgeCard = null;
             devBleSwitch = null;
-            devTakeRow = devYieldRow = null;
-            syncOnlySwitch = null;
-            devFallbackTitle = null;
-            devFallbackSwitch = null;
+            devRouterTitle = null;
+            devRouterSwitch = null;
             devIdleSlider = null;
             devIdleValue = null;
             devIdleHint = null;
@@ -1106,7 +1096,7 @@ final class LinkPodsUi {
 
         LinearLayout devEntry = listRow(aboutCard);
         addLeadIcon(devEntry, HaloIcons.Kind.CODE, t.muted, t.surfaceSubtle);
-        titled(devEntry, "开发者选项", "按 Root 情况查看建议、实验功能与连接诊断", t.ink);
+        titled(devEntry, "开发者选项", "连接详情、兼容桥接、实验功能与运行日志", t.ink);
         devEntry.addView(iconView(HaloIcons.Kind.CHEVRON, t.ink3, 18), new LinearLayout.LayoutParams(dp(18), dp(18)));
         t.makeClickable(devEntry, Color.TRANSPARENT, 0, () -> show(DEVELOPER));
         body.addView(aboutCard, cardMargin());
@@ -1351,35 +1341,44 @@ final class LinkPodsUi {
 
     private void buildDeveloperPageBody(LinearLayout body) {
         boolean directOnly = directOnlyBuild();
-        LinearLayout overview = createCard();
-        overview.setBackground(t.rounded(t.accentTint, 22));
-        TextView[] advice = titled(listRow(overview), "当前建议", "正在读取连接状态", t.accent);
-        devSetupTitle = advice[0];
-        devSetupHint = advice[1];
-        devSetupHint.setTextColor(t.ink);
-        body.addView(overview, cardMargin());
+        LinearLayout banner = horizontal();
+        banner.setGravity(Gravity.TOP);
+        banner.setBackground(t.rounded(t.warnTint, 22));
+        banner.setPadding(dp(16), dp(14), dp(16), dp(14));
+        ImageView alertIc = iconView(HaloIcons.Kind.ALERT, t.warn, 20);
+        LinearLayout.LayoutParams aip = new LinearLayout.LayoutParams(dp(20), dp(20));
+        aip.rightMargin = dp(12);
+        aip.topMargin = dp(1);
+        banner.addView(alertIc, aip);
+        TextView bannerText = text("这里的内容用于排查问题和测试新功能。不清楚用途时，保持默认即可。", 13, t.ink, 400);
+        bannerText.setLineSpacing(t.dpf(3), 1f);
+        banner.addView(bannerText, weight());
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.bottomMargin = dp(6);
+        body.addView(banner, bp);
 
-        addGroupTitle(body, directOnly ? "3D 直连版 · 如何设置" : "我的设备该开哪些？");
-        LinearLayout guide = createCard();
-        titled(listRow(guide), "已有 Root", directOnly
-                ? "此包不使用 Root。直连成功后按需启用自动交接，免 Root 交接保持关闭。"
-                : "先直连。直连或桥接已就绪时，按需启用自动交接，免 Root 交接保持关闭。", t.ink);
-        boolean supportsFallback = CompanionLink.profileOnly() || Build.VERSION.SDK_INT >= 37;
-        titled(listRow(guide), "没有 Root", supportsFallback
-                ? "直连成功就用普通自动交接。控制通道一直连不上，才考虑免 Root 交接实验。"
-                : "直连成功就可用普通自动交接。本机不提供免 Root 交接实验，缺电量时可试前台 BLE 估算。", t.ink);
-        titled(listRow(guide), "支持临时 Root", directOnly
-                ? "此包仅支持直连，不含临时 Root 或兼容桥接。请按没有 Root 的建议设置。"
-                : "先直连。仅在提示协议不支持时考虑桥接，需安装包、固件和蓝牙模块匹配。桥接成功后按已有 Root 的建议设置。", t.ink);
-        body.addView(guide, cardMargin());
+        addGroupTitle(body, "连接详情");
+        LinearLayout diagCard = createCard();
+        diagCard.setPadding(0, dp(4), 0, dp(4));
+        devModelInfo = keyValueRow(diagCard, "型号与固件");
+        devAacp = keyValueRow(diagCard, "耳机控制 (AACP)");
+        devHandoff = keyValueRow(diagCard, "自动交接");
+        devA2dp = keyValueRow(diagCard, "媒体音频 (A2DP)");
+        devHeadset = keyValueRow(diagCard, "通话音频 (HFP)");
+        devRoute = keyValueRow(diagCard, "系统路由");
+        devCapability = keyValueRow(diagCard, "连接能力");
+        devBridge = keyValueRow(diagCard, "兼容桥接");
+        devMedia = keyValueRow(diagCard, "媒体状态权限");
+        devAutoStart = keyValueRow(diagCard, "蓝牙自动启停");
+        body.addView(diagCard, cardMargin());
 
-        addGroupTitle(body, "耳机控制与自动交接");
+        addGroupTitle(body, "会话操作");
         LinearLayout opsCard = createCard();
-        devActionRow(opsCard, "连接耳机（仅控制）", "只查看电量、调节降噪，不监听播放", t.accent, actions::connectEarbuds);
-        devActionRow(opsCard, "启用自动交接", "与首页「自动切换设备」相同，需要通知使用权", t.accent, actions::enableHandoff);
-        devActionRow(opsCard, "关闭自动交接（保留控制）", "停止监听播放，保留电量和降噪控制", t.accent, actions::disableHandoff);
-        devTakeRow = devActionRow(opsCard, "手动切换到此耳机", null, t.accent, actions::manualHandoff);
-        devYieldRow = devActionRow(opsCard, "立即让出耳机", null, t.accent, actions::manualYield);
+        devActionRow(opsCard, "连接耳机（仅控制）", "CONTROL_ONLY，不接管音频", t.accent, actions::connectEarbuds);
+        devActionRow(opsCard, "启用自动交接", "AUTO_HANDOFF，随本机播放自动切换", t.accent, actions::enableHandoff);
+        devActionRow(opsCard, "关闭自动交接（保留控制）", "降级为 CONTROL_ONLY", t.accent, actions::disableHandoff);
+        devActionRow(opsCard, "手动切换到此耳机", null, t.accent, actions::manualHandoff);
+        devActionRow(opsCard, "立即让出耳机", null, t.accent, actions::manualYield);
         devActionRow(opsCard, "刷新设备与耳机状态", "重新拉取已配对设备与设置回报", t.accent, actions::refreshDevices);
         devActionRow(opsCard, "停止后台控制服务", "断开控制通道，不影响系统蓝牙音频", t.danger, actions::stopConnection);
         body.addView(opsCard, cardMargin());
@@ -1402,46 +1401,25 @@ final class LinkPodsUi {
         body.addView(devBridgeCard, cardMargin());
         if (!directOnly) addFooterHint(body, "桥接仅使用精确匹配的兼容适配；临时 Root 需要单独确认，且会在应用数据目录写入运行文件。");
 
-        addGroupTitle(body, "实验功能");
-        addFooterHint(body, supportsFallback
-                ? "默认全部关闭。仅同步和免 Root 交接都需要先启用自动交接，两者不能同时生效。"
-                : "默认全部关闭。仅同步播放状态需要先启用自动交接。");
-        LinearLayout expCard = createCard();
-        LinearLayout syncRow = listRow(expCard);
-        titled(syncRow, "仅同步播放状态", "不希望抢占、暂停或断连时可试用。仅报告播放状态，无法保证自动切换", t.ink);
-        syncOnlySwitch = new PodControls.GlassSwitch(activity, t.dark, "仅同步播放状态", v -> {
-            HandoffService.setSyncOnly(activity, target, v == 1);
-            bindFallback();
-            bindEarAutoPause();
-            renderAudioBridge();
-        });
-        syncRow.addView(syncOnlySwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
-        LinearLayout bleRow = listRow(expCard);
-        titled(bleRow, "前台 BLE 广播电量（估算）", "缺少电量时可选。仅在前台估算电量，不影响控制或交接", t.ink);
-        devBleSwitch = new PodControls.GlassSwitch(activity, t.dark, "前台 BLE 广播电量", v -> {
-            actions.setBleBatteryEnabled(v == 1);
-            if (devBleSwitch != null) devBleSwitch.bind(actions.isBleBatteryEnabled(), true);
-        });
-        bleRow.addView(devBleSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
-
-        if (supportsFallback) {
-            LinearLayout fbRow = listRow(expCard);
-            String fbDesc = CompanionLink.profileOnly()
-                    ? "控制通道未就绪时，播放尝试连接，暂停后可能断开媒体和通话音频"
-                    : "需系统关联。控制通道不可用时，播放可连接耳机，暂停后自动断开蓝牙音频";
-            devFallbackTitle = titled(fbRow, "免 Root 交接实验", fbDesc, t.ink)[0];
-            devFallbackSwitch = new PodControls.GlassSwitch(activity, t.dark, "免 Root 交接实验", v -> {
+        if (CompanionLink.profileOnly() || Build.VERSION.SDK_INT >= 37) {
+            addGroupTitle(body, "音频交接");
+            LinearLayout routerCard = createCard();
+            LinearLayout fbRow = listRow(routerCard);
+            String fbDesc = (CompanionLink.profileOnly() ? "" : "需系统关联。")
+                    + "开启自动切换设备后，改用蓝牙音频连接代替原生交接。播放时连接，空闲时让出，支持侧边栏手动切换。";
+            devRouterTitle = titled(fbRow, "Smart Router 模式", fbDesc, t.ink)[0];
+            devRouterSwitch = new PodControls.GlassSwitch(activity, t.dark, "Smart Router 模式", v -> {
                 CompanionLink.toggle(activity, target);
-                bindFallback();
+                bindSmartRouter();
             });
-            fbRow.addView(devFallbackSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
+            fbRow.addView(devRouterSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
 
-            addDivider(expCard);
+            addDivider(routerCard);
             LinearLayout delayBox = column();
             delayBox.setPadding(dp(20), dp(12), dp(20), dp(14));
             LinearLayout dHead = horizontal();
             dHead.addView(text("空闲自动让出延迟", 15, t.ink, 500), weight());
-            devIdleValue = text(CompanionLink.DEFAULT_IDLE_RELEASE_SEC + " 秒", 14, t.accent, 650);
+            devIdleValue = text("4 秒", 14, t.accent, 650);
             dHead.addView(devIdleValue);
             delayBox.addView(dHead, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1451,7 +1429,7 @@ final class LinkPodsUi {
             sRow.addView(minL, new LinearLayout.LayoutParams(dp(26), dp(48)));
             devIdleSlider = new PodControls.VolumeSlider(activity, t.dark, v -> {
                 CompanionLink.setIdleReleaseSeconds(activity, v + CompanionLink.MIN_IDLE_RELEASE_SEC);
-                bindFallback();
+                bindSmartRouter();
             });
             sRow.addView(devIdleSlider, new LinearLayout.LayoutParams(0, dp(48), 1f));
             TextView maxL = text(CompanionLink.MAX_IDLE_RELEASE_SEC + "s", 12, t.muted, 400);
@@ -1462,26 +1440,19 @@ final class LinkPodsUi {
             devIdleHint = text("", 12, t.muted, 400);
             devIdleHint.setPadding(dp(2), dp(2), 0, 0);
             delayBox.addView(devIdleHint);
-            devDelayBox = delayBox;
-            expCard.addView(delayBox, new LinearLayout.LayoutParams(-1, -2));
+            routerCard.addView(delayBox, new LinearLayout.LayoutParams(-1, -2));
+            body.addView(routerCard, cardMargin());
         }
+        addGroupTitle(body, "实验功能");
+        LinearLayout expCard = createCard();
+        LinearLayout bleRow = listRow(expCard);
+        titled(bleRow, "前台 BLE 广播电量（估算）", "仅在前台且无控制通道电量时参考，约 10% 步进，不解锁控制", t.ink);
+        devBleSwitch = new PodControls.GlassSwitch(activity, t.dark, "前台 BLE 广播电量", v -> {
+            actions.setBleBatteryEnabled(v == 1);
+            if (devBleSwitch != null) devBleSwitch.bind(actions.isBleBatteryEnabled(), true);
+        });
+        bleRow.addView(devBleSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
         body.addView(expCard, cardMargin());
-        bindFallback();
-
-        addGroupTitle(body, "连接详情");
-        LinearLayout diagCard = createCard();
-        diagCard.setPadding(0, dp(4), 0, dp(4));
-        devModelInfo = keyValueRow(diagCard, "型号与固件");
-        devAacp = keyValueRow(diagCard, "耳机控制 (AACP)");
-        devHandoff = keyValueRow(diagCard, "自动交接");
-        devA2dp = keyValueRow(diagCard, "媒体音频 (A2DP)");
-        devHeadset = keyValueRow(diagCard, "通话音频 (HFP)");
-        devRoute = keyValueRow(diagCard, "系统路由");
-        devCapability = keyValueRow(diagCard, "连接能力");
-        devBridge = keyValueRow(diagCard, "兼容桥接");
-        devMedia = keyValueRow(diagCard, "媒体状态权限");
-        devAutoStart = keyValueRow(diagCard, "蓝牙自动启停");
-        body.addView(diagCard, cardMargin());
 
         LinearLayout logHead = horizontal();
         logHead.setPadding(dp(16), dp(16), dp(8), dp(8));
@@ -1748,8 +1719,7 @@ final class LinkPodsUi {
         capabilities = state;
         mediaGranted = mediaAllowed;
         if (devCapability != null) devCapability.setText(state == null || state.description == null ? "控制会话尚未启动" : state.description);
-        if (devBridge != null) devBridge.setText(EarbudUiPolicy.bridgeStatus(state));
-        renderSetupAdvice();
+        if (devBridge != null) devBridge.setText(directOnlyBuild() ? "此包仅支持直连" : EarbudUiPolicy.bridgeStatus(state));
         if (mediaFlag == null) {
             renderSettingsPermissions();
             renderDeveloperFlags();
@@ -1787,7 +1757,7 @@ final class LinkPodsUi {
         renderDeveloperSession(state, status);
         bindKeepLocal();
         bindEarAutoPause();
-        bindFallback();
+        bindSmartRouter();
         updateLocalVolume();
     }
 
@@ -1810,9 +1780,16 @@ final class LinkPodsUi {
         if (heroName != null) heroName.setText(setupNeeded ? "欢迎使用 LinkPods" : name);
 
         boolean knownPro3 = !setupNeeded && isKnownPro3(snapshot, target);
+        boolean activeConnecting = capabilities == null
+                || capabilities.phase == ConnectionPolicy.Phase.DIRECT_CONNECTING
+                || capabilities.phase == ConnectionPolicy.Phase.BRIDGE_PREPARING
+                || capabilities.phase == ConnectionPolicy.Phase.BRIDGE_CONNECTING
+                || capabilities.phase == ConnectionPolicy.Phase.RECONNECTING;
         boolean connecting = sessionStatus != null && sessionStatus.serviceRunning && !sessionStatus.channelReady
+                && activeConnecting
                 && (capabilities == null || !capabilities.compatibilityRequired)
-                && !sessionStatus.fallbackEnabled;
+                && !sessionStatus.smartRouter
+                && !sessionStatus.audioYielded;
         if (podModel != null) {
             podModel.setStatus(!setupNeeded && sessionStatus != null && sessionStatus.channelReady,
                     !setupNeeded && connecting);
@@ -1924,7 +1901,7 @@ final class LinkPodsUi {
             return "此设备需要额外的兼容设置";
         }
         if (summary.headline.contains("已让出")) {
-            return "声音在其他设备";
+            return "本机已让出音频";
         }
         if (summary.headline.contains("正在让出")) {
             return "正在交给其他设备…";
@@ -2140,49 +2117,36 @@ final class LinkPodsUi {
         boolean running = sessionStatus != null && sessionStatus.serviceRunning;
         boolean channelReady = sessionStatus != null && sessionStatus.channelReady;
         boolean autoOn = running && sessionStatus.mode == SessionMode.AUTO_HANDOFF;
-        boolean syncOnly = HandoffService.syncOnlyEnabled(activity, target);
-        boolean canControl = running && !syncOnly && (channelReady || sessionStatus.fallbackEnabled);
-        if (autoSwitchDescription != null) autoSwitchDescription.setText(syncOnly
-                ? "开启后仅同步播放状态，由系统和耳机决定是否切换" : "本机播放时自动连过来，暂停后交回其他设备");
+        boolean canControl = running && (channelReady || sessionStatus.smartRouter || sessionStatus.audioYielded);
 
-        handoffCard.setAlpha(syncOnly || canControl || !running ? 1f : 0.65f);
+        handoffCard.setAlpha(canControl || !running ? 1f : 0.65f);
         if (autoSwitchToggle != null) {
             boolean toggleEnabled = !target.isEmpty();
             autoSwitchToggle.bind(autoOn, toggleEnabled);
         }
 
-        int owner = HaloViews.AudioBridgeView.OWNER_UNKNOWN;
-        boolean moving = false;
-        if (sessionStatus != null && sessionStatus.audioYieldPending) {
-            owner = HaloViews.AudioBridgeView.OWNER_REMOTE;
-            moving = true;
-        } else if (sessionStatus != null && sessionStatus.audioYielded
-                && (audioSnapshot == null || audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED)) {
-            owner = HaloViews.AudioBridgeView.OWNER_REMOTE;
-        } else if (audioSnapshot != null && SamsungAudioPolicy.isTargetOutputConfirmed(audioSnapshot)) {
-            owner = HaloViews.AudioBridgeView.OWNER_HERE;
-        } else if (audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED) {
-            owner = HaloViews.AudioBridgeView.OWNER_HERE;
-        } else if (audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED && running) {
-            owner = HaloViews.AudioBridgeView.OWNER_REMOTE;
-        }
-
+        SessionStatus.AudioSource source = running ? sessionStatus.audioSource : SessionStatus.AudioSource.UNKNOWN;
+        boolean moving = running && sessionStatus.audioYieldPending;
+        int owner = source == SessionStatus.AudioSource.LOCAL ? HaloViews.AudioBridgeView.OWNER_HERE
+                : source == SessionStatus.AudioSource.REMOTE ? HaloViews.AudioBridgeView.OWNER_REMOTE
+                : HaloViews.AudioBridgeView.OWNER_UNKNOWN;
         audioBridge.bind(owner, moving);
 
+        boolean connected = audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED;
+        boolean disconnected = audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED;
         if (bridgeCaption != null) {
-            if (moving) bridgeCaption.setText("正在交给其他设备…");
-            else if (owner == HaloViews.AudioBridgeView.OWNER_HERE) bridgeCaption.setText("声音在本机");
-            else if (owner == HaloViews.AudioBridgeView.OWNER_REMOTE) bridgeCaption.setText("声音在其他设备");
-            else bridgeCaption.setText("未确认声音去向");
+            bridgeCaption.setText(moving ? "正在让出音频…" : source == SessionStatus.AudioSource.UNKNOWN && connected
+                    ? "蓝牙已连接 · 音源未确认" : source.label);
         }
-
-        boolean allowHandoffBtn = autoOn && canControl && owner != HaloViews.AudioBridgeView.OWNER_HERE;
-        boolean allowYieldBtn = autoOn && canControl && owner == HaloViews.AudioBridgeView.OWNER_HERE;
+        boolean allowHandoffBtn = autoOn && canControl && (sessionStatus.smartRouter
+                ? disconnected || (connected && sessionStatus.canRequestManualRoute)
+                : source != SessionStatus.AudioSource.LOCAL);
+        boolean allowYieldBtn = autoOn && sessionStatus.smartRouter && connected;
         setButtonEnabled(btnSwitchHere, allowHandoffBtn);
         setButtonEnabled(btnYieldAway, allowYieldBtn);
 
         if (keepLocalDesc != null) {
-            keepLocalDesc.setText(syncOnly ? "仅同步播放状态时不可用" : autoOn ? "不被其他设备抢走声音" : "开启自动切换设备后可用");
+            keepLocalDesc.setText(CompanionLink.enabled(activity, target) ? "Smart Router 模式下不可用" : autoOn ? "不被其他设备抢走声音" : "开启自动切换设备后可用");
         }
         bindKeepLocal();
     }
@@ -2343,48 +2307,24 @@ final class LinkPodsUi {
     private void bindKeepLocal() {
         if (keepLocalSwitch == null) return;
         boolean autoOn = sessionStatus != null && sessionStatus.serviceRunning && sessionStatus.mode == SessionMode.AUTO_HANDOFF;
-        boolean available = !HandoffService.syncOnlyEnabled(activity, target);
+        boolean available = !CompanionLink.enabled(activity, target);
         keepLocalSwitch.bind(available && HandoffService.keepLocalEnabled(activity, target), available && !target.isEmpty() && autoOn);
     }
 
     private void bindEarAutoPause() {
         if (earbudAutoPauseSwitch != null) {
-            boolean available = !HandoffService.syncOnlyEnabled(activity, target);
+            boolean available = !CompanionLink.enabled(activity, target);
             earbudAutoPauseSwitch.bind(available && HandoffService.earAutoPauseEnabled(activity, target), available && !target.isEmpty());
         }
     }
 
-    private void renderSetupAdvice() {
-        if (devSetupTitle == null) return;
-        ConnectionPolicy.Snapshot state = capabilities != null && target.equalsIgnoreCase(capabilities.targetAddress)
-                ? capabilities : null;
-        if (directOnlyBuild() && state != null && state.compatibilityRequired) {
-            devSetupTitle.setText("此包仅支持直连");
-            devSetupHint.setText("当前设备需要额外兼容支持。实验开关无法恢复耳机控制。");
-            return;
+    private void bindSmartRouter() {
+        if (devRouterTitle != null) {
+            String state = target.isEmpty() ? "未选耳机" : CompanionLink.enabled(activity, target) ? "已开启" : "已关闭";
+            devRouterTitle.setText("Smart Router 模式 · " + state);
         }
-        devSetupTitle.setText(target.isEmpty() ? "尚未选择耳机" : EarbudUiPolicy.bridgeStatus(state));
-        devSetupHint.setText(target.isEmpty() ? "请先允许附近设备权限，并在设置中选择耳机。"
-                : EarbudUiPolicy.setupHint(state, sessionStatus, mediaGranted,
-                        HandoffService.syncOnlyEnabled(activity, target), CompanionLink.enabled(activity, target)));
-    }
-
-    private void bindFallback() {
-        renderSetupAdvice();
-        boolean syncOnly = HandoffService.syncOnlyEnabled(activity, target);
-        setButtonEnabled(devTakeRow, !syncOnly);
-        setButtonEnabled(devYieldRow, !syncOnly);
-        if (syncOnlySwitch != null) syncOnlySwitch.bind(syncOnly, !target.isEmpty());
-        boolean fallback = !target.isEmpty() && CompanionLink.enabled(activity, target);
-        boolean auto = sessionStatus != null && sessionStatus.mode == SessionMode.AUTO_HANDOFF;
-        if (devDelayBox != null) devDelayBox.setVisibility(fallback && !syncOnly ? View.VISIBLE : View.GONE);
-        if (devFallbackTitle != null) {
-            String state = target.isEmpty() ? "未选耳机" : syncOnly ? "仅同步期间停用" : !fallback ? "已关闭"
-                    : !auto ? "等待自动交接" : sessionStatus.channelReady ? "通道已就绪，待命" : "已开启";
-            devFallbackTitle.setText("免 Root 交接实验 · " + state);
-        }
-        if (devFallbackSwitch != null) {
-            devFallbackSwitch.bind(!syncOnly && fallback, !syncOnly && !target.isEmpty());
+        if (devRouterSwitch != null) {
+            devRouterSwitch.bind(!target.isEmpty() && CompanionLink.enabled(activity, target), !target.isEmpty());
         }
         if (devIdleSlider != null && devIdleValue != null && devIdleHint != null) {
             int sec = CompanionLink.idleReleaseSeconds(activity);
@@ -2393,7 +2333,7 @@ final class LinkPodsUi {
             devIdleValue.setText(sec + " 秒");
             devIdleHint.setText(sec <= 2
                     ? "1–2 秒切回最快，切视频或缓冲时可能短暂断开"
-                    : "仅用于免 Root 交接。暂停超过此时长后尝试让出耳机（默认 5 秒）");
+                    : "暂停超过此时长后自动释放耳机给其他设备（建议 3–5 秒）");
         }
     }
 
@@ -2453,11 +2393,11 @@ final class LinkPodsUi {
                 return info.versionName;
             }
         } catch (Exception ignored) {}
-        return "2.1";
+        return "2.0";
     }
 
     private String developerBuildLabel() {
-        long code = 200L;
+        long code = 212L;
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             if (info != null) code = info.getLongVersionCode();
@@ -2583,11 +2523,10 @@ final class LinkPodsUi {
         row.addView(box, lp);
     }
 
-    private View devActionRow(LinearLayout card, String title, String subtitle, int color, Runnable action) {
+    private void devActionRow(LinearLayout card, String title, String subtitle, int color, Runnable action) {
         LinearLayout r = listRow(card);
         titled(r, title, subtitle, color);
         t.makeClickable(r, Color.TRANSPARENT, 0, action);
-        return r;
     }
 
     private TextView keyValueRow(LinearLayout card, String key) {

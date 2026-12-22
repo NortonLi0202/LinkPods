@@ -13,10 +13,12 @@ public final class ConnectionPolicy {
             this.targetAddress=target;this.phase=phase;this.description=description;this.compatibilityRequired=compatibilityRequired;
         }
     }
+    private static final int MAX_DIRECT_RECONNECT_ATTEMPTS = 2;
     private String target="",description="控制服务未运行";
     private Phase phase=Phase.IDLE;
     private long generation;
     private boolean initialRetryUsed;
+    private int directReconnectAttempts;
     private boolean fallbackUsed,directWorked,bridge,sessionReady,compatibilityEvidence;
     public synchronized long generation(){return generation;}
     public synchronized boolean fallbackUsed(){return fallbackUsed;}
@@ -39,7 +41,7 @@ public final class ConnectionPolicy {
             && (phase==Phase.DIRECT_CONNECTING || phase==Phase.DIRECT_READY
                 || phase==Phase.RECONNECTING || phase==Phase.BRIDGE_PREPARING);
         if(!upgrade && phase!=Phase.IDLE && phase!=Phase.FAILED && phase!=Phase.STOPPED)return Action.NONE;
-        if(!upgrade){initialRetryUsed=false;directWorked=false;compatibilityEvidence=false;}
+        if(!upgrade){initialRetryUsed=false;directWorked=false;directReconnectAttempts=0;compatibilityEvidence=false;}
         target=address;++generation;bridge=preparedBridge;sessionReady=false;
         phase=bridge?Phase.BRIDGE_CONNECTING:Phase.DIRECT_CONNECTING;
         description=bridge?"已准备桥接，等待控制通道握手；交接未验证":"直接连接控制通道，无需 Root；交接未验证";
@@ -48,7 +50,7 @@ public final class ConnectionPolicy {
     private boolean accepts(long expected,String address){return generation==expected && address!=null && address.equalsIgnoreCase(target);}
     public synchronized Action ready(long expected,String address){
         if(!accepts(expected,address) || (phase!=Phase.DIRECT_CONNECTING && phase!=Phase.BRIDGE_CONNECTING))return Action.NONE;
-        sessionReady=true;if(!bridge)directWorked=true;
+        sessionReady=true;directReconnectAttempts=0;if(!bridge)directWorked=true;
         phase=bridge?Phase.BRIDGE_READY:Phase.DIRECT_READY;
         description=bridge?"桥接控制通道已连接；音频交接未验证":"直连控制通道已连接，未请求 Root；音频交接未验证";
         return Action.NONE;
@@ -63,9 +65,19 @@ public final class ConnectionPolicy {
     public synchronized Action ended(long expected,String address,boolean compatibilityRequired,
                                      boolean allowBridgeFallback,String detail,boolean transientIo){
         if(!accepts(expected,address) || (phase!=Phase.DIRECT_CONNECTING && phase!=Phase.BRIDGE_CONNECTING && phase!=Phase.DIRECT_READY && phase!=Phase.BRIDGE_READY))return Action.NONE;
-        if(sessionReady || (!bridge && directWorked)){
-            phase=Phase.RECONNECTING;description=bridge?"桥接控制通道断开，等待重连":"直连控制通道断开，等待直接重连（不请求 Root）";
-            return Action.RECONNECT;
+        if (bridge) {
+            if (sessionReady) {
+                phase=Phase.RECONNECTING;description="桥接控制通道断开，等待重连";
+                return Action.RECONNECT;
+            }
+        } else if (sessionReady || directWorked) {
+            if (directReconnectAttempts < MAX_DIRECT_RECONNECT_ATTEMPTS) {
+                directReconnectAttempts++;
+                phase=Phase.RECONNECTING;description="直连控制通道断开，等待直接重连（不请求 Root）";
+                return Action.RECONNECT;
+            }
+            fail("直连控制通道已断开，重连未响应；请确认耳机已连接后重试");
+            return Action.NONE;
         }
         if (!bridge && !compatibilityRequired && transientIo && !initialRetryUsed) {
             initialRetryUsed = true;
@@ -127,10 +139,21 @@ public final class ConnectionPolicy {
         }
     }
     private void fail(String reason){phase=Phase.FAILED;description=reason+"；交接未验证";}
+    public synchronized Action standbyYielded(long expected,String address){
+        if(!accepts(expected,address) || (phase!=Phase.DIRECT_CONNECTING && phase!=Phase.BRIDGE_CONNECTING
+                && phase!=Phase.DIRECT_READY && phase!=Phase.BRIDGE_READY && phase!=Phase.RECONNECTING))return Action.NONE;
+        ++generation;
+        sessionReady=false;
+        directReconnectAttempts=0;
+        phase=Phase.IDLE;
+        description="已让出给其他设备（控制通道待机）";
+        return Action.NONE;
+    }
     public synchronized void stop(){
         ++generation;
         sessionReady=false;
         directWorked=false;
+        directReconnectAttempts=0;
         bridge=false;
         compatibilityEvidence=false;
         phase=Phase.STOPPED;

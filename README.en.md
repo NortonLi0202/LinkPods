@@ -4,7 +4,7 @@
 
 **LinkPods** is an Android companion for AirPods, with a focus on Samsung Galaxy devices and One UI. It uses AACP for earbud controls and can request audio handoff between devices.
 
-> **Current Status**: [v2.1 / build210](docs/release/v2.1.md) is in development. The unsigned app-level `build-app --local-3d` output supports direct connections only. The Windows full 3D build keeps temporary Root and compatibility bridging and includes the exact `SM-X810 / X810ZCS6EZK1` adapter. The latest public release is **v2.0 / build200 (`lp.pods`)**. See the [v2.0 Release Notes](docs/release/v2.0.md) and [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart routing with multi-device peer switching, the Halo UI with native 3D showcase, Samsung OHO+ shortcuts & widget, ear detection, and optional foreground BLE battery estimation are implemented in source and covered by host tests; physical-device validation of actual earbud audio, multi-device stability, call recovery, and per-model/firmware coverage (starting with the `SM-X810` baseline) still has open items tracked in [Known Issues](docs/issues/README.md).
+> **Current Status**: This unreleased build is **v2.0 / build212 (`lp.pods`)**. See the [v2.0 Release Notes](docs/release/v2.0.md) and [GitHub Releases](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0). Git tracks source and required build resources only; legacy experimental history, APKs, private keys, and device logs are excluded. Standalone earbud control (`CONTROL_ONLY`), routing side-effect isolation, bidirectional smart routing with multi-device peer switching, the Halo UI with native 3D showcase, Samsung OHO+ shortcuts & widget, ear detection, and optional foreground BLE battery estimation are implemented in source and covered by host tests; physical-device validation of actual earbud audio, multi-device stability, call recovery, and per-model/firmware coverage (starting with the `SM-X810` baseline) still has open items tracked in [Known Issues](docs/issues/README.md).
 
 ## First use
 
@@ -15,7 +15,7 @@ Bluetooth audio, AACP control and cross-device handoff require separate checks. 
 ## Features
 
 - **Halo Consumer UI & Native 3D Showcase**: Four-screen layout (Home → Earbud Settings / Settings → Developer Options) adapting between tablet split-pane/side-sheet and phone single-column views, with light/dark themes, listening-mode Aura glow, interactive OpenGL ES 2.0 3D earbuds/case showcase, circular battery rings, draggable noise-control capsules, and a built-in user guide. Protocol diagnostics, bridge preparation, experimental features, and logs stay consolidated under Developer Options.
-- **Decoupled Control & Multi-Device Handoff**: `CONTROL_ONLY` and `AUTO_HANDOFF` share a single AACP session. Supports automatic peer switching across multiple connected devices based on the earbud connection list and active audio source, a per-earbud *Keep Local* toggle, expanded notification quick actions, optional ear-detection auto pause/resume (60s window), and an opt-in rootless dual-profile handoff fallback with an adjustable idle-release slider and one-tap yield.
+- **Decoupled Control & Multi-Device Handoff**: `CONTROL_ONLY` and `AUTO_HANDOFF` share a single AACP session. Supports automatic peer switching across multiple connected devices based on the earbud connection list and active audio source, a per-earbud *Keep Local* toggle, expanded notification quick actions, optional ear-detection auto pause/resume (60s window), and an optional Smart Router mode in Developer Options. It connects on playback and releases after an adjustable idle interval even when AACP is ready. The sidebar supports manual takeover and release.
 - **Samsung One Hand Operation+ Shortcuts & Pop-up Widget**: Built-in Android shortcuts, custom shortcut picker, and an AppWidget tailored for One UI Home Screen and One Hand Operation+ pop-ups to inspect battery and trigger noise control, handoff, or yield without leaving the current app.
 - **Direct-First Connection & On-Demand Bridging**: Connects directly first (with staged failure diagnostics, limited first-round I/O retry, 800 ms auto-connect backoff, and `BluetoothSocket` L2CAP fallback) without checking or requesting Root when direct access works. Exact-matched system adapters and existing Root reuse are only engaged on explicit compatibility gaps or manual bridge preparation; temporary Root always requires separate user confirmation.
 - **AACP Protocol Identification & Truthful Telemetry**: Identifies supported AirPods generations from the dedicated AACP `INFORMATION` model field and gates controls by each model's capability table, with automatic `0x34` off-mode unlock and an opt-in foreground BLE battery fallback (10% step estimates, off by default). Unknown models (including AirPods Max) retain generic report-driven controls, and battery/setting states strictly distinguish live values, pending confirmation, estimates, and unavailable items.
@@ -36,14 +36,11 @@ python tools/project.py test
 
 On macOS, `python tools/project.py build-app` compiles Java, DEX, and resources into an unsigned app-only APK for build verification (no native bridge or release signing; see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-Windows has two local v2.1 3D build variants; see [build notes](docs/release/v2.1.md):
+Building a full signed release APK on Windows additionally requires Android SDK/NDK/JDK, pinned local binary dependencies, and your own signing configuration (neither committed nor implicitly downloaded). See [CONTRIBUTING.md](CONTRIBUTING.md) for full steps:
 
 ```powershell
 python tools/project.py check --with-local-inputs
-# Unsigned app-only direct build without Root/bridge
-python tools/project.py build-app --sdk $env:ANDROID_HOME --local-3d
-# Full signed Windows build with temporary Root/bridge and the EZK1 adapter
-powershell -ExecutionPolicy Bypass -File apps\android\build.ps1 -Local3D
+& .\apps\android\build.ps1
 ```
 
 ## Repository Layout

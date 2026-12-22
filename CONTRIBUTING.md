@@ -56,21 +56,16 @@ third_party/sources 保留 APK 编译需要的源文件和模块对应补丁及�
 
 配置和私钥只留本地，必须一起备份。更新已安装应用需要相同证书；不要为规避签名冲突擅自卸载或清除用户数据。缺少发布配置时构建失败，不自动生成测试密钥。
 
-## Windows v2.1 3D 构建
-
-需本地 3D 资源和 Android SDK。应用层直连包未签名且不含 Root/桥接：
+## Windows 完整发布构建
 
 ```powershell
 python tools/project.py check --with-local-inputs
-python tools/project.py build-app --sdk $env:ANDROID_HOME --local-3d
+& .\apps\android\build.ps1 -SdkPath '<Android SDK目录>'
 ```
 
-完整签名包保留临时 Root 与兼容桥接，并打包 `SM-X810 / X810ZCS6EZK1` 的精确目标、payload 目录与蓝牙 profile；需要本地签名配置和固定版本的 payload 输入。输出为 `apps/android/build/release/LinkPods-v2.1-local-3D.apk`：
+添加 `-Local3D` 后输出 `LinkPods-v2.0-SmartRouter-3D.apk`。仅需无 Root 的未签名直连包时使用 `python tools/project.py build-app --sdk <SDK目录> --local-3d`。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File apps\android\build.ps1 -Local3D
-```
-
+默认完整构建输出 apps/android/build/release/LinkPods-v2.0-SmartRouter.apk：lp.pods、2.0/code212、minSdk32、ARM64、debuggable=false。构建包含交叉编译、签名和载荷验证，不安装或运行 Root。Windows aapt2 使用临时目录输出 .flat 后链接，避免该资源集的 zip 输出崩溃。
 
 图片及控件参考来源见 apps/android/UI_ASSET_NOTICES.md，通知随 APK 打包。原生高光和回弹是近似实现，不包含真实背景折射。
 

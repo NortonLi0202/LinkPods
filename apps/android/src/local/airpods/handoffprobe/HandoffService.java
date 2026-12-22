@@ -58,7 +58,8 @@ public final class HandoffService extends Service {
     private static final int NOTIFICATION_ID = 42;
     private static final int AUTO_START_BLOCKED_NOTIFICATION_ID = 43;
     private static final long AUTO_START_CONNECT_DELAY_MS = 800L;
-    private boolean syncOnly;
+    private boolean smartRouter;
+    private boolean smartYielded;
     private volatile SessionMode mode = SessionMode.CONTROL_ONLY;
     private volatile String pendingListeningModeLabel = "";
     private volatile String lastNotificationSignature = "";
@@ -94,6 +95,8 @@ public final class HandoffService extends Service {
     private String dueRemoteReleaseMac;
     private Boolean lastMediaState;
     private Runnable pendingReconnect;
+    private boolean pendingManualHandoff;
+    private Runnable pendingManualFallback;
     private long handoffAttemptGeneration;
     private Runnable pendingHandoffCheck;
     private Runnable takeoverGracePending;
@@ -106,16 +109,23 @@ public final class HandoffService extends Service {
         @Override public void onReady(long connectionGeneration, String address) {
             if (stopped || current != HandoffService.this || deviceConfig == null || !address.equals(deviceConfig.target)) return;
             connection.ready(connectionGeneration, address);
-            fallback.reset();
-            handler.removeCallbacks(idleRelease);
-            handler.removeCallbacks(pendingFallbackConnect);
             log("SESSION_READY");
             log("CONNECTION " + connection.snapshot(address).description);
             log("BACKEND " + BackendPolicy.select(!nativeBackendReady, nativeBackendReady, nativeBackendReady, nativeBackendReady)
                 + " handoff=not-verified");
             activateKeepLocal();
-            finishPendingTake("pending-player-play");
+            if (pendingManualHandoff) {
+                if (!peers.isEmpty()) {
+                    cancelPendingManualHandoff();
+                    take("manual");
+                } else {
+                    scheduleManualFallback();
+                }
+            } else {
+                finishPendingTake("pending-player-play");
+            }
             announcePeers();
+            if (mode.allowsRouting() && !smartRouter && inCallAudioMode()) take("call");
             updateForegroundNotification();
         }
         @Override public void onPacket(byte[] data) {
@@ -131,9 +141,18 @@ public final class HandoffService extends Service {
             earDetectionPolicy.reset();
             earPausedPlayers.clear();
             clearAudioSource();
+            audioLink.clearPendingConnect();
             log("SESSION_ENDED");
             log("BACKEND " + BackendPolicy.select(false, false, false, false));
-            applyConnection(connection.ended(connectionGeneration, address, compatibilityRequired, !autoStartedSession, detail, transientIo));
+            if (shouldStandbyWhileYielded()) {
+                cancelPendingManualHandoff();
+                log("CONNECTION_STANDBY yielded-remote-disconnect");
+                applyConnection(connection.standbyYielded(connectionGeneration, address));
+            } else {
+                ConnectionPolicy.Action next = connection.ended(connectionGeneration, address, compatibilityRequired, !autoStartedSession, detail, transientIo);
+                if (next == ConnectionPolicy.Action.NONE) cancelPendingManualHandoff();
+                applyConnection(next);
+            }
             updateForegroundNotification();
         }
         @Override public void onStateChanged() {
@@ -169,8 +188,10 @@ public final class HandoffService extends Service {
                 log("IGNORE yield-cooldown player-play package=" + packageName);
                 if (playbackWatch != null) playbackWatch.pausePlayer(playerId);
             } else if (action == RoutingPolicy.Action.TAKE) {
-                tryFallback();
-                finishPendingTake("player-play");
+                if (smartRouter) {
+                    scheduleSmartConnect();
+                    if (controlSession.isReady()) mediaInformation(true);
+                } else finishPendingTake("player-play");
             }
             syncInactiveMediaState();
         }
@@ -186,8 +207,8 @@ public final class HandoffService extends Service {
         @Override public void onWatchStopped(boolean accessLost) {
             cancelPendingRemoteRelease();
             handler.removeCallbacks(idleRelease);
-            handler.removeCallbacks(pendingFallbackConnect);
-            fallback.reset();
+            handler.removeCallbacks(pendingSmartConnect);
+            smartLink.reset();
             policy.reset();
             if (accessLost && !stopped && mode.allowsRouting() && controlSession.isReady() && !inCallAudioMode()) {
                 mediaInformation(false);
@@ -245,6 +266,21 @@ public final class HandoffService extends Service {
         return service!=null && service.nativeBackendReady;
     }
 
+    // A2DP and the Android output route describe the host link, not the AirPods source.
+    private SessionStatus.AudioSource reportedSource() {
+        if (!controlSession.isReady() || sourceType == 0 || sourceMac == null) return SessionStatus.AudioSource.UNKNOWN;
+        if (sourceMac.equalsIgnoreCase(selfMac)) return SessionStatus.AudioSource.LOCAL;
+        return hasActivePeerSource() && acceptPeerSource(sourceMac)
+                ? SessionStatus.AudioSource.REMOTE : SessionStatus.AudioSource.UNKNOWN;
+    }
+
+    private boolean canRequestManualRoute() {
+        return smartRouter && mode.allowsRouting() && controlSession.isReady()
+                && reportedSource() != SessionStatus.AudioSource.LOCAL
+                && !peerMac.isEmpty() && peers.contains(peerMac) && acceptPeerSource(peerMac)
+                && !inCallAudioMode();
+    }
+
     public static SessionStatus sessionStatus(String targetAddress) {
         HandoffService service = current;
         if (service == null || service.stopped) {
@@ -274,13 +310,13 @@ public final class HandoffService extends Service {
             } else if (audioYieldPending) {
                 handoff = "正在让出音频（等待系统断开）";
             } else {
-                handoff = service.syncOnly ? "仅同步播放状态（实验）" : service.keepLocal ? "运行中（保持在本机）" : "运行中（随播放交接）";
+                handoff = service.smartRouter ? "Smart Router · 播放连接，空闲让出" : service.keepLocal ? "运行中（保持在本机）" : "运行中（随播放交接）";
             }
         } else {
             handoff = "关闭（纯控制模式）";
         }
         return new SessionStatus(targetAddress, mode, true, ready, ctrl, handoff, service.handoffNotice, audioYielded, audioYieldPending,
-                !ready && !service.syncOnly && mode == SessionMode.AUTO_HANDOFF && CompanionLink.enabled(service, targetAddress), service.syncOnly);
+                mode == SessionMode.AUTO_HANDOFF && service.smartRouter, service.reportedSource(), service.canRequestManualRoute());
     }
 
     /** Evaluates the shared domain StatusSummary for both home UI and persistent notification. */
@@ -375,29 +411,24 @@ public final class HandoffService extends Service {
         }
     }
 
-    static boolean syncOnlyEnabled(Context context, String address) {
-        return address != null && !address.isEmpty() && context.getSharedPreferences("devices", MODE_PRIVATE)
-                .getBoolean("syncOnly." + address, false);
-    }
-
-    static void setSyncOnly(Context context, String address, boolean enabled) {
-        if (address == null || address.isEmpty()) return;
-        context.getSharedPreferences("devices", MODE_PRIVATE).edit().putBoolean("syncOnly." + address, enabled).apply();
+    static void onSmartRouterChanged(String address, boolean enabled) {
         HandoffService service = current;
         if (service != null && !service.stopped && service.deviceConfig != null
-                && address.equalsIgnoreCase(service.deviceConfig.target)) service.changeSyncOnly(enabled);
+                && address.equalsIgnoreCase(service.deviceConfig.target)) service.changeSmartRouter(enabled);
     }
 
-    private void changeSyncOnly(boolean enabled) {
-        if (syncOnly == enabled) return;
+    private void changeSmartRouter(boolean enabled) {
+        if (smartRouter == enabled) return;
         ++routingModeGeneration;
-        syncOnly = enabled;
+        smartRouter = enabled;
+        smartYielded = false;
         clearAudioSource();
+        cancelPendingManualHandoff();
         cancelPendingHandoffCheck();
         cancelYieldCooldown();
         handler.removeCallbacks(idleRelease);
-        handler.removeCallbacks(pendingFallbackConnect);
-        fallback.reset();
+        handler.removeCallbacks(pendingSmartConnect);
+        smartLink.reset();
         audioLink.reset();
         peerPolicy.reset();
         policy.clearPendingTake();
@@ -432,7 +463,7 @@ public final class HandoffService extends Service {
     }
 
     private void activateKeepLocal() {
-        if (syncOnly || !keepLocal || !mode.allowsRouting()) return;
+        if (smartRouter || !keepLocal || !mode.allowsRouting()) return;
         cancelPendingRemoteRelease();
         cancelTakeoverGrace();
         cancelYieldCooldown();
@@ -442,6 +473,8 @@ public final class HandoffService extends Service {
         if (controlSession.isReady() && !inCallAudioMode()) {
             setHandoffNotice("");
             take("keep-local-enable");
+        } else if (!controlSession.isReady() && !inCallAudioMode()) {
+            resumeControlSession("keep-local");
         }
     }
 
@@ -449,18 +482,37 @@ public final class HandoffService extends Service {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null) return false;
         if (!service.deviceConfig.target.equalsIgnoreCase(targetAddress)) return false;
-        if (service.syncOnly || !service.mode.allowsRouting()) return false;
-        if (!service.controlSession.isReady()) {
-            if (!service.fallbackAllowed() || service.audioMonitor.snapshot(targetAddress).a2dpState
-                    != SamsungAudioSnapshot.ConnectionState.DISCONNECTED) return false;
-            String result = service.submitFallback(true);
-            service.log("ROOTLESS manual=" + result);
-            if (!"submitted".equals(result)) return false;
+        if (!service.mode.allowsRouting()) return false;
+        if (service.smartRouter || !service.controlSession.isReady()) {
+            if (!service.smartRouter && service.audioLink.isYielded()) {
+                service.cancelPendingHandoffCheck();
+                service.cancelYieldCooldown();
+                service.setHandoffNotice("");
+                service.policy.clearPendingTake();
+                service.pendingManualHandoff = true;
+                if (!service.resumeControlSession("manual-handoff")) {
+                    service.cancelPendingManualHandoff();
+                    return false;
+                }
+                return true;
+            }
+            if (!service.smartRouterAllowed()) return false;
+            SamsungAudioSnapshot link = service.audioMonitor.snapshot(targetAddress);
+            if (link.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED) {
+                // User action only. Never cycle a live link or assume the request succeeded.
+                if (!service.canRequestManualRoute()
+                        || !service.send(RoutingPackets.hijack(service.peerMac, "ManualRoute"),
+                                "smart-manual-route", true, false)) return false;
+            } else if (link.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED) {
+                String result = service.submitSmartRoute(true);
+                service.log("ROOTLESS manual=" + result);
+                if (!"submitted".equals(result)) return false;
+            } else return false;
             // A manual choice must not inherit the auto-release timer or yield cooldown.
             service.handler.removeCallbacks(service.idleRelease);
-            service.handler.removeCallbacks(service.pendingFallbackConnect);
+            service.handler.removeCallbacks(service.pendingSmartConnect);
             service.cancelYieldCooldown();
-            service.fallback.reset();
+            service.smartLink.reset();
             service.policy.clearPendingTake();
             return true;
         }
@@ -475,21 +527,21 @@ public final class HandoffService extends Service {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null) return false;
         if (!service.deviceConfig.target.equalsIgnoreCase(targetAddress)) return false;
-        if (service.syncOnly || !service.mode.allowsRouting() || service.controlSession.isReady()) return false;
-        if (!service.fallbackAllowed() || service.audioMonitor.snapshot(targetAddress).a2dpState
+        if (!service.smartRouterAllowed() || service.audioMonitor.snapshot(targetAddress).a2dpState
                 != SamsungAudioSnapshot.ConnectionState.CONNECTED) return false;
         service.handler.removeCallbacks(service.idleRelease);
-        service.handler.removeCallbacks(service.pendingFallbackConnect);
+        service.handler.removeCallbacks(service.pendingSmartConnect);
         long now = SystemClock.elapsedRealtime();
         service.yieldCooldownUntil = now + YIELD_COOLDOWN_MS;
         if (service.playbackWatch != null) service.playbackWatch.pauseActive(service.yieldedPlayers);
-        String result = service.submitFallback(false);
+        String result = service.submitSmartRoute(false);
         service.log("ROOTLESS manual-yield=" + result);
         if (!"submitted".equals(result)) {
             service.cancelYieldCooldown();
             return false;
         }
-        service.fallback.profile(now, false);
+        ++service.yieldGeneration;
+        service.smartLink.profile(now, false);
         service.policy.clearPendingTake();
         service.updateForegroundNotification();
         return true;
@@ -507,15 +559,20 @@ public final class HandoffService extends Service {
     }
     private final SamsungAudioMonitor.Listener audioMonitorListener = new SamsungAudioMonitor.Listener() {
         @Override public void onAudioSnapshotChanged(SamsungAudioSnapshot snapshot) {
-            if (syncOnly && !stopped && current == HandoffService.this && mode.allowsRouting()
+            if (smartRouter && !stopped && current == HandoffService.this && mode.allowsRouting()
                     && controlSession.isReady()) mediaInformation(hasSyncedPlayback());
             updateForegroundNotification();
         }
         @Override public void onA2dpStateChanged(String address, int state) {
             if (stopped || target == null || !target.getAddress().equalsIgnoreCase(address)) return;
             log("A2DP_STATE " + state);
+            if (state == BluetoothProfile.STATE_DISCONNECTED && sourceType != 0 && selfMac.equalsIgnoreCase(sourceMac)) {
+                sourceType = 0;
+                sourceMac = null;
+            }
+            if (state == BluetoothProfile.STATE_CONNECTED) smartYielded = false;
             if (state == BluetoothProfile.STATE_CONNECTED || state == BluetoothProfile.STATE_DISCONNECTED) {
-                fallback.profile(SystemClock.elapsedRealtime(), state == BluetoothProfile.STATE_CONNECTED);
+                smartLink.profile(SystemClock.elapsedRealtime(), state == BluetoothProfile.STATE_CONNECTED);
             }
             if (state == BluetoothProfile.STATE_CONNECTED && !audioLink.isYielded() && Boolean.TRUE.equals(owns)) {
                 cancelPendingHandoffCheck();
@@ -546,13 +603,18 @@ public final class HandoffService extends Service {
         @Override public void onAudioModeChanged(int audioMode) {
             log("AUDIO_MODE " + audioMode);
             if (!mode.allowsRouting()) return;
-            if (syncOnly) {
+            if (smartRouter) {
+                if (isCallAudioMode(audioMode)) {
+                    handler.removeCallbacks(idleRelease);
+                    handler.removeCallbacks(pendingSmartConnect);
+                } else syncInactiveMediaState();
                 if (controlSession.isReady()) mediaInformation(hasSyncedPlayback());
                 return;
             }
             if (isCallAudioMode(audioMode)) {
                 handler.removeCallbacks(idleRelease);
                 if (controlSession.isReady()) take("call");
+                else if (audioLink.isYielded()) resumeControlSession("call");
             } else syncInactiveMediaState();
         }
     };
@@ -645,8 +707,8 @@ public final class HandoffService extends Service {
                             ? "正在等待上一次模式确认，请稍后再试"
                             : "未能发送聆听模式切换请求");
         }
-        if (service.syncOnly || !service.mode.allowsRouting()) {
-            return ShortcutActionPolicy.Result.failure(service.syncOnly ? "仅同步播放状态，已停用主动切换" : "自动交接未开启");
+        if (!service.mode.allowsRouting()) {
+            return ShortcutActionPolicy.Result.failure("自动交接未开启");
         }
         if (action == ShortcutActionPolicy.Action.MANUAL_HANDOFF) {
             return manualHandoff(targetAddress)
@@ -659,6 +721,7 @@ public final class HandoffService extends Service {
                     : ShortcutActionPolicy.Result.failure("当前状态不支持手动让出");
         }
         if (action == ShortcutActionPolicy.Action.TOGGLE_KEEP_LOCAL) {
+            if (service.smartRouter) return ShortcutActionPolicy.Result.failure("Smart Router 模式下无法保持在本机");
             if (!service.controlSession.isReady()) {
                 return ShortcutActionPolicy.Result.failure("控制通道未就绪");
             }
@@ -728,7 +791,7 @@ public final class HandoffService extends Service {
     static void setKeepLocalFromNotification(String address, boolean enabled) {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null
-                || !service.deviceConfig.target.equals(address) || service.syncOnly || !service.mode.allowsRouting()
+                || !service.deviceConfig.target.equals(address) || service.smartRouter || !service.mode.allowsRouting()
                 || !service.controlSession.isReady()) return;
         setKeepLocal(service, address, enabled);
     }
@@ -780,7 +843,7 @@ public final class HandoffService extends Service {
         for (StatusSummary.NotificationAction action : actions) {
             sig.append('|').append(action.kind).append(':').append(action.label).append(':').append(action.listeningMode);
         }
-        boolean showRouting = !syncOnly && status.channelReady && status.mode.allowsRouting();
+        boolean showRouting = !smartRouter && status.channelReady && status.mode.allowsRouting();
         sig.append('|').append(targetAddress).append('|').append(showRouting).append('|').append(keepLocal);
         String signature = sig.toString();
         if (signature.equals(lastNotificationSignature)) {
@@ -848,7 +911,7 @@ public final class HandoffService extends Service {
         }
         if (deviceConfig == null) controlSession.begin(requested.target);
         deviceConfig = merged;
-        syncOnly = syncOnlyEnabled(this, deviceConfig.target);
+        smartRouter = CompanionLink.enabled(this, deviceConfig.target);
         keepLocal = keepLocalEnabled(this, deviceConfig.target);
         earAutoPause = earAutoPauseEnabled(this, deviceConfig.target);
         autoStartedSession = intent.getBooleanExtra(EXTRA_AUTO_STARTED, false);
@@ -875,8 +938,10 @@ public final class HandoffService extends Service {
                 policy.reset();
                 peerPolicy.reset();
                 audioLink.reset();
+                smartYielded = false;
                 lastMediaState = null;
                 owns = null;
+                cancelPendingManualHandoff();
                 cancelPendingHandoffCheck();
                 cancelYieldCooldown();
                 handoffNotice = "";
@@ -931,9 +996,22 @@ public final class HandoffService extends Service {
         HandoffService service = current;
         if (service != null && !service.stopped && service.autoStartedSession
                 && service.deviceConfig != null && service.deviceConfig.target.equalsIgnoreCase(targetAddress)) {
-            if (!service.syncOnly && service.mode.allowsRouting() && CompanionLink.enabled(service, targetAddress)) return;
+            if (service.mode.allowsRouting() && (service.smartRouter || service.audioLink.isYielded())) return;
             service.stopSelf();
         }
+    }
+
+    static void onSystemBluetoothConnected(String targetAddress) {
+        HandoffService service = current;
+        if (service == null || service.stopped || targetAddress == null || service.deviceConfig == null
+                || !service.deviceConfig.target.equalsIgnoreCase(targetAddress)) return;
+        service.handler.post(() -> {
+            if (service.stopped || current != service || service.deviceConfig == null
+                    || !service.deviceConfig.target.equalsIgnoreCase(targetAddress)) return;
+            if (service.audioLink.isYielded()) return;
+            if (service.connection.snapshot(targetAddress).compatibilityRequired) return;
+            service.resumeControlSession("bluetooth-connected");
+        });
     }
 
     private static boolean isCallAudioMode(int audioMode) {
@@ -957,8 +1035,14 @@ public final class HandoffService extends Service {
         return playbackWatch != null && playbackWatch.isActive() && !policy.hasPlayback() && !inCallAudioMode();
     }
 
-    private String submitFallback(boolean connect) {
-        if (!CompanionLink.profileOnly()) return CompanionLink.submit(this, target, connect);
+    private String submitSmartRoute(boolean connect) {
+        String result = CompanionLink.profileOnly() ? submitProfiles(connect)
+                : CompanionLink.submit(this, target, connect);
+        if ("submitted".equals(result)) smartYielded = !connect;
+        return result;
+    }
+
+    private String submitProfiles(boolean connect) {
         BluetoothProfile proxy = a2dpProxy();
         if (proxy == null) return "proxy-unavailable";
         if (safeConnectionState(proxy) != (connect ? BluetoothProfile.STATE_DISCONNECTED
@@ -975,22 +1059,29 @@ public final class HandoffService extends Service {
         return ok ? "submitted" : "rejected";
     }
 
-    private final RootlessPolicy fallback = new RootlessPolicy();
-    private final Runnable pendingFallbackConnect = () -> {
-        if (!fallbackAllowed() || !hasSyncedPlayback()) return;
+    private final RootlessPolicy smartLink = new RootlessPolicy();
+    private final Runnable pendingSmartConnect = () -> {
+        if (!smartRouterAllowed() || !hasSyncedPlayback()) return;
         if (audio != null && !audio.isMusicActive()) {
             log("ROOTLESS skipped silent-or-ghost-session");
             return;
         }
         SamsungAudioSnapshot s = audioMonitor.snapshot(deviceConfig.target);
-        if (!s.permissionGranted || s.a2dpState != SamsungAudioSnapshot.ConnectionState.DISCONNECTED) return;
-        if (!fallback.request(SystemClock.elapsedRealtime(), true, true)) {
+        if (!s.permissionGranted) return;
+        if (s.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED
+                && reportedSource() != SessionStatus.AudioSource.REMOTE
+                && SamsungAudioPolicy.isTargetOutputConfirmed(s)) {
+            smartLink.onTargetPlayback();
+            return;
+        }
+        if (s.a2dpState != SamsungAudioSnapshot.ConnectionState.DISCONNECTED) return;
+        if (!smartLink.request(SystemClock.elapsedRealtime(), true, true)) {
             log("ROOTLESS suppressed cooldown");
             return;
         }
-        String result = submitFallback(true);
+        String result = submitSmartRoute(true);
         log("ROOTLESS connect=" + result + " remote=UNKNOWN");
-        if (!"submitted".equals(result)) fallback.rejected();
+        if (!"submitted".equals(result)) smartLink.rejected();
         else handler.postDelayed(() -> {
             if (stopped || current != this || audioMonitor == null || deviceConfig == null) return;
             SamsungAudioSnapshot check = audioMonitor.snapshot(deviceConfig.target);
@@ -999,33 +1090,32 @@ public final class HandoffService extends Service {
         }, 6000L);
     };
     private final Runnable idleRelease = () -> {
-        if (!fallbackAllowed() || keepLocal || !isHostConfirmedIdle()) return;
+        if (!smartRouterAllowed() || !isHostConfirmedIdle()) return;
         SamsungAudioSnapshot s = audioMonitor.snapshot(deviceConfig.target);
-        if (fallback.release(SystemClock.elapsedRealtime(), true,
+        if (smartLink.release(SystemClock.elapsedRealtime(), true,
                 s.permissionGranted && s.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED)) {
-            log("ROOTLESS release=" + submitFallback(false) + " remote=UNKNOWN");
+            log("ROOTLESS release=" + submitSmartRoute(false) + " remote=UNKNOWN");
         }
     };
 
-    private boolean fallbackAllowed() {
+    private boolean smartRouterAllowed() {
         return !stopped && current == this && target != null && deviceConfig != null
-                && !syncOnly && mode.allowsRouting() && !controlSession.isReady() && !audioLink.isYielded()
+                && smartRouter && mode.allowsRouting()
                 && audioMonitor != null && !inCallAudioMode() && playbackWatch != null
                 && playbackWatch.isActive() && CompanionLink.enabled(this, deviceConfig.target);
     }
 
-    private void tryFallback() {
-        if (!fallbackAllowed() || !policy.isPending()) return;
-        SamsungAudioSnapshot s = audioMonitor.snapshot(deviceConfig.target);
-        if (!s.permissionGranted || s.a2dpState != SamsungAudioSnapshot.ConnectionState.DISCONNECTED) return;
+    private void scheduleSmartConnect() {
+        if (!smartRouter || !policy.isPending()) return;
         policy.clearPendingTake();
-        handler.removeCallbacks(pendingFallbackConnect);
-        handler.postDelayed(pendingFallbackConnect, ROOTLESS_PLAY_DEBOUNCE_MS);
+        if (!smartRouterAllowed()) return;
+        handler.removeCallbacks(pendingSmartConnect);
+        handler.postDelayed(pendingSmartConnect, ROOTLESS_PLAY_DEBOUNCE_MS);
     }
 
     private void syncInactiveMediaState() {
-        if (isHostConfirmedIdle()) handler.removeCallbacks(pendingFallbackConnect);
-        if (fallbackAllowed() && isHostConfirmedIdle() && !handler.hasCallbacks(idleRelease)) {
+        if (isHostConfirmedIdle()) handler.removeCallbacks(pendingSmartConnect);
+        if (smartRouterAllowed() && isHostConfirmedIdle() && !handler.hasCallbacks(idleRelease)) {
             handler.postDelayed(idleRelease, CompanionLink.idleReleaseDelayMs(this));
         }
         if (controlSession.isReady() && isHostConfirmedIdle()) {
@@ -1034,13 +1124,17 @@ public final class HandoffService extends Service {
     }
 
     private void finishPendingTake(String reason) {
-        if (!mode.allowsRouting() || !watch().isActive() || deviceConfig == null) return;
+        if (smartRouter || !mode.allowsRouting() || !watch().isActive() || deviceConfig == null) return;
         SamsungAudioSnapshot audioState = audioMonitor == null
                 ? SamsungAudioSnapshot.unavailable(deviceConfig.target)
                 : audioMonitor.snapshot(deviceConfig.target);
         boolean yielded = audioLink.isYielded();
         if (yielded && audioState.permissionGranted
                 && audioState.a2dpState != SamsungAudioSnapshot.ConnectionState.DISCONNECTED) return;
+        if (yielded && policy.isPending() && !controlSession.isReady()) {
+            resumeControlSession("yielded-" + reason);
+            return;
+        }
         boolean targetConfirmed = SamsungAudioPolicy.isTargetOutputConfirmed(audioState)
                 || (yielded && audioState.permissionGranted
                     && audioState.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED);
@@ -1051,7 +1145,7 @@ public final class HandoffService extends Service {
         if (decision == RoutingPolicy.TakeDecision.TAKE) {
             setHandoffNotice("");
             take(reason);
-        } else if (!syncOnly && decision == RoutingPolicy.TakeDecision.SKIP) {
+        } else if (decision == RoutingPolicy.TakeDecision.SKIP) {
             setHandoffNotice("目标输出未指向此耳机，已保留当前播放（可手动切换）");
             log("TAKE skipped; target-output-not-confirmed routeState=" + audioState.routeState
                     + " mediaAvailable=" + audioState.mediaOutputAvailable);
@@ -1101,6 +1195,52 @@ public final class HandoffService extends Service {
             handler.removeCallbacks(pendingReconnect);
             pendingReconnect = null;
         }
+    }
+
+    private void cancelPendingManualHandoff() {
+        pendingManualHandoff = false;
+        if (pendingManualFallback != null) {
+            handler.removeCallbacks(pendingManualFallback);
+            pendingManualFallback = null;
+        }
+    }
+
+    private void scheduleManualFallback() {
+        if (pendingManualFallback != null) handler.removeCallbacks(pendingManualFallback);
+        final long routingGeneration = routingModeGeneration;
+        pendingManualFallback = () -> {
+            pendingManualFallback = null;
+            if (!pendingManualHandoff || stopped || current != this || !mode.allowsRouting()
+                    || routingGeneration != routingModeGeneration || !controlSession.isReady()) return;
+            pendingManualHandoff = false;
+            take("manual");
+        };
+        handler.postDelayed(pendingManualFallback, 800L);
+    }
+
+    private boolean shouldStandbyWhileYielded() {
+        if (smartRouter) return mode.allowsRouting() && smartYielded;
+        return mode == SessionMode.AUTO_HANDOFF
+                && !keepLocal
+                && audioLink.isYielded()
+                && !pendingManualHandoff
+                && !hasActiveHostStream()
+                && !policy.isPending();
+    }
+
+    private boolean resumeControlSession(String reason) {
+        if (stopped || current != this || deviceConfig == null || target == null) return false;
+        if (controlSession.isConnectingOrConnected() || connection.isActive()) return true;
+        ConnectionPolicy.Action next = connection.start(deviceConfig.target, nativeBackendReady);
+        if (next == ConnectionPolicy.Action.CONNECT_DIRECT || next == ConnectionPolicy.Action.CONNECT_BRIDGE) {
+            log("CONNECTION_WAKE reason=" + reason);
+            clearAudioSource();
+            controlSession.reset();
+            applyConnection(next);
+            updateForegroundNotification();
+            return true;
+        }
+        return false;
     }
 
     private void applyConnection(ConnectionPolicy.Action action) {
@@ -1211,7 +1351,7 @@ public final class HandoffService extends Service {
         if (stopped) return;
         int[] ear = EarDetectionPolicy.parse(data);
         if (ear != null) {
-            boolean allowMedia = !syncOnly && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()
+            boolean allowMedia = !smartRouter && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()
                     && playbackWatch != null && playbackWatch.isActive()
                     && audioMonitor != null && deviceConfig != null
                     && SamsungAudioPolicy.isTargetOutputConfirmed(audioMonitor.snapshot(deviceConfig.target));
@@ -1229,7 +1369,7 @@ public final class HandoffService extends Service {
             }
         }
         Boolean ownership = RoutingPackets.ownershipEvent(data, data.length);
-        if (!syncOnly && ownership != null && mode.allowsRouting() && !audioLink.isYielded()) {
+        if (!smartRouter && ownership != null && mode.allowsRouting() && !audioLink.isYielded()) {
             Boolean previous = owns;
             owns = ownership;
             log("OWNERSHIP " + ownership);
@@ -1246,7 +1386,7 @@ public final class HandoffService extends Service {
                 release("ownership-loss", false);
             }
         }
-        SmartRouting.Message message = !syncOnly && RoutingPackets.header(data, data.length, 0x11)
+        SmartRouting.Message message = !smartRouter && RoutingPackets.header(data, data.length, 0x11)
                 ? SmartRouting.decode(data) : null;
         if (mode.allowsRouting() && message != null && peerMac.equalsIgnoreCase(message.sender)
                 && (connectedHosts == null || connectedHosts.contains(message.sender))) {
@@ -1285,6 +1425,7 @@ public final class HandoffService extends Service {
             // straight to the peer is a takeover, not a reason to keep the tablet attached.
             boolean wasLocal = hasLocalIdentity && selfMac.equalsIgnoreCase(lastActiveSourceMac);
             if (hasLocalIdentity && selfMac.equalsIgnoreCase(sourceMac)) {
+                if (smartRouter) mediaInformation(hasSyncedPlayback());
                 lastActiveSourceMac = sourceMac;
                 takeoverRetryUsed = false;
                 if (!Boolean.FALSE.equals(owns)) ownershipLostDuringGrace = false;
@@ -1298,8 +1439,9 @@ public final class HandoffService extends Service {
             if (!peerMac.equalsIgnoreCase(sourceMac)) selectPeer(sourceMac);
             lastActiveSourceMac = sourceMac;
             boolean discoveredPeer = peers.add(sourceMac);
-            if (syncOnly) {
+            if (smartRouter) {
                 if (discoveredPeer) announcePeers();
+                else mediaInformation(false);
                 return;
             }
             if (keepLocal && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()) {
@@ -1393,7 +1535,12 @@ public final class HandoffService extends Service {
         if (!peers.isEmpty()) {
             lastMediaState = null;
             mediaInformation(hasActiveHostStream());
-            finishPendingTake("peer-ready-player-play");
+            if (pendingManualHandoff) {
+                cancelPendingManualHandoff();
+                take("manual");
+            } else {
+                finishPendingTake("peer-ready-player-play");
+            }
         }
     }
 
@@ -1401,11 +1548,11 @@ public final class HandoffService extends Service {
         send(data, label, cancelOnYield, false);
     }
 
-    private void send(byte[] data, String label, boolean cancelOnYield, boolean pinOnly) {
+    private boolean send(byte[] data, String label, boolean cancelOnYield, boolean pinOnly) {
         final long pinGeneration = keepLocalGeneration;
         if (!mode.allowsRouting()) {
             log("SEND skipped mode=" + mode + " label=" + label);
-            return;
+            return false;
         }
         final long routingGeneration=routingModeGeneration;
         final long localYieldGeneration = yieldGeneration;
@@ -1419,6 +1566,7 @@ public final class HandoffService extends Service {
                 && (!cancelOnYield || localYieldGeneration == yieldGeneration),
             sent -> log("SEND " + label + " ok=" + sent));
         if(!accepted) log("SEND " + label + " ok=false");
+        return accepted;
     }
 
     private void take(String reason) {
@@ -1430,10 +1578,7 @@ public final class HandoffService extends Service {
             log("TAKE skipped; mode=" + mode + " reason=" + reason);
             return;
         }
-        if (syncOnly) {
-            mediaInformation(hasSyncedPlayback());
-            return;
-        }
+        if (smartRouter) return;
         log("TAKE reason=" + reason + " owns=" + owns + " source=" + sourceMac + " type=" + sourceType);
         boolean enablingPin = "keep-local-enable".equals(reason);
         boolean pinOnly = enablingPin || "keep-local".equals(reason);
@@ -1450,7 +1595,7 @@ public final class HandoffService extends Service {
                 Boolean.TRUE.equals(owns), selfMac.equalsIgnoreCase(sourceMac) && sourceType != 0));
         BluetoothProfile a2dp = a2dpProxy();
         int a2dpState = safeConnectionState(a2dp);
-        AudioLinkPolicy.Action linkAction = audioLink.want(true, a2dpState < 0 ? 0 : a2dpState);
+        AudioLinkPolicy.Action linkAction = audioLink.want(true, a2dpState);
         if (wasYielded) updateForegroundNotification();
         if (claim) {
             if (!keepLocal && !manual && !reclaim && takeoverGracePending == null) {
@@ -1520,8 +1665,9 @@ public final class HandoffService extends Service {
         if (!mode.allowsRouting()) return;
         active = active && !audioLink.isYielded();
         // Publish only local media routed to this headset, never calls or speaker playback.
-        if (syncOnly && active) {
-            active = audioMonitor != null && deviceConfig != null && !inCallAudioMode()
+        if (smartRouter && active) {
+            active = reportedSource() != SessionStatus.AudioSource.REMOTE
+                    && audioMonitor != null && deviceConfig != null && !inCallAudioMode()
                     && SamsungAudioPolicy.isTargetOutputConfirmed(audioMonitor.snapshot(deviceConfig.target));
         }
         if (Boolean.valueOf(active).equals(lastMediaState)) return;
@@ -1545,7 +1691,7 @@ public final class HandoffService extends Service {
             log("RELEASE skipped mode=" + mode + " reason=" + reason);
             return;
         }
-        if (syncOnly || audioLink.isYielded() || inCallAudioMode()) return;
+        if (smartRouter || audioLink.isYielded() || inCallAudioMode()) return;
         if (keepLocal) {
             // Ignore peer chatter. Only a confirmed loss during local playback warrants one retry.
             log("KEEP_LOCAL blocked release reason=" + reason);
@@ -1553,6 +1699,7 @@ public final class HandoffService extends Service {
             return;
         }
         ++yieldGeneration;
+        cancelPendingManualHandoff();
         cancelTakeoverGrace();
         cancelPendingHandoffCheck();
         cancelPendingRemoteRelease();
@@ -1595,7 +1742,7 @@ public final class HandoffService extends Service {
     }
 
     private boolean applyAudioLink(AudioLinkPolicy.Action action) {
-        if (!mode.allowsRouting()) return false;
+        if (smartRouter || !mode.allowsRouting()) return false;
         BluetoothProfile a2dp = a2dpProxy();
         if (action == AudioLinkPolicy.Action.CONNECT) return profileAction(a2dp,"connect");
         if (action == AudioLinkPolicy.Action.DISCONNECT) {
@@ -1609,7 +1756,7 @@ public final class HandoffService extends Service {
     }
 
     private boolean profileAction(BluetoothProfile profile, String method) {
-        if (syncOnly || !mode.allowsRouting()) {
+        if (!mode.allowsRouting()) {
             log("PROFILE " + method + " skipped; mode=" + mode);
             return false;
         }
@@ -1636,9 +1783,10 @@ public final class HandoffService extends Service {
 
     @Override public void onDestroy() {
         handler.removeCallbacks(idleRelease);
-        handler.removeCallbacks(pendingFallbackConnect);
+        handler.removeCallbacks(pendingSmartConnect);
         stopped = true;
         cancelPendingReconnect();
+        cancelPendingManualHandoff();
         clearAudioSource();
         cancelPendingHandoffCheck();
         cancelYieldCooldown();

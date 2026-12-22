@@ -1007,7 +1007,9 @@ public class HandoffLifecycleTest {
    case "audio-snapshot":audioSnapshotObservation();break;
    case "session-lifecycle":sessionLifecycleStability();break;
    case "rootless":rootless();break;
-   case "sync-only":syncOnly();break;
+   case "smart-source":smartSource();break;
+   case "smart-ready":smartRouterReady();break;
+   case "smart-sync":smartSync();break;
    case "rootless-loop":rootlessLoop();break;
    case "target-output-gate":speakerRouteSkipsHandoffAndManualTakeWorks();break;
    case "auto-start-and-notification":autoStartAndNotificationActions();break;
@@ -1037,11 +1039,12 @@ public class HandoffLifecycleTest {
    case "yielded-truth-and-disconnect-failure":yieldedTruthAndDisconnectFailure();break;
    case "unknown-local-identity-audio-source":unknownLocalIdentitySkipsPeerLearning();break;
    case "ear-detection-pause-resume":earDetectionPauseAndResume();break;
+   case "yielded-standby-and-wakeup":yieldedStandbyAndWakeup();break;
    default:throw new AssertionError("unknown scenario");
   }
   System.out.println("PASS: service lifecycle "+args[0]);
  }
- static void syncOnly()throws Exception{
+ static void smartSync()throws Exception{
   HandoffFixture f=new HandoffFixture();
   enableTargetOutputRoute(f.service);
   f.audioSource(f.probe,3);
@@ -1051,17 +1054,19 @@ public class HandoffLifecycleTest {
   f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
   expect(!f.probe.queued.isEmpty(),"take queued before mode switch");
   f.probe.packets.clear();
-  HandoffService.setSyncOnly(f.service,TARGET,true);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
   f.probe.flush();
   f.probe.holdWrites=false;
-  expect(HandoffService.syncOnlyEnabled(f.service,TARGET) && !HandoffService.syncOnlyEnabled(f.service,PEER),"per-device preference");
-  expect(!HandoffService.manualHandoff(TARGET) && !HandoffService.manualYield(TARGET),"manual actions blocked");
+  expect(HandoffService.sessionStatus(TARGET).smartRouter,"changed on live service");
   HandoffService.setKeepLocal(f.service,TARGET,true);
   f.service.onStartCommand(f.start,0,2);
   f.audioSource(f.probe,2);
   f.audioSource(f.probe,3);
   f.probe.listener.packet(RoutingPackets.ownership(false));
   f.handler.advanceBy(6000);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.REMOTE,"active peer beats Android route");
+  f.audioSource(f.probe,2);
   playback(player,PlaybackState.STATE_PAUSED);
   playback(player,PlaybackState.STATE_PLAYING);
   f.handler.advanceBy(6000);
@@ -1085,21 +1090,67 @@ public class HandoffLifecycleTest {
   expect(f.probe.packets.size()==2 && Arrays.equals(f.probe.packets.get(1),RoutingPackets.mediaInformation(SELF,PEER,true)),
     "return to headset output publishes active without claim");
   expect(player.paused==0 && f.connects==0 && f.disconnects==0,"no local audio intervention");
-  HandoffService.setSyncOnly(f.service,TARGET,false);
+  playback(player,2);
+  f.handler.advanceBy(5100);
+  expect(f.disconnects==1,"idle release after confirmed playback on an existing link");
+  CompanionLink.optIn=false;
+  HandoffService.onSmartRouterChanged(TARGET,false);
   expect(HandoffService.manualHandoff(TARGET) && f.claims()==1,"normal actions restored");
   f.service.onDestroy();
+ }
+ static void smartSource()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
   CompanionLink.optIn=true;
-  AapProbe.created.clear();
-  HandoffFixture pending=new HandoffFixture();
-  HandoffService.setSyncOnly(pending.service,TARGET,true);
-  MediaController local=new MediaController(PlaybackState.STATE_PAUSED);
-  pending.manager.active.add(local);
-  pending.manager.lastListener.onActiveSessionsChanged(pending.manager.active);
-  playback(local,PlaybackState.STATE_PLAYING);
-  pending.handler.advanceBy(500);
-  expect(pending.connects==0 && !HandoffService.sessionStatus(TARGET).fallbackEnabled,
-    "no rootless profile fallback while waiting for handshake");
-  pending.service.onDestroy();
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,
+    "Android output alone cannot confirm the AirPods source");
+  f.audioSource(f.probe,3);
+  SessionStatus remote=HandoffService.sessionStatus(TARGET);
+  expect(remote.audioSource==SessionStatus.AudioSource.REMOTE && remote.canRequestManualRoute,"peer audio enables takeover");
+  StatusSummary summary=StatusSummaryPolicy.evaluate(true,true,true,remote,null,
+    ((SamsungAudioMonitor)get(f.service,"audioMonitor")).snapshot(TARGET),false);
+  expect(summary.headline.contains("其他设备") && summary.primaryAction==StatusSummary.PrimaryAction.MANUAL_HANDOFF,
+    "notification shows peer despite connected local A2DP");
+  f.probe.packets.clear();
+  expect(HandoffService.executeShortcutAction(ShortcutActionPolicy.Action.MANUAL_HANDOFF).accepted,"connected sidebar take");
+  expect(f.probe.packets.size()==1 && Arrays.equals(f.probe.packets.get(0),RoutingPackets.hijack(PEER,"ManualRoute")),
+    "one explicit manual route request");
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.REMOTE,"request is not confirmation");
+  f.audioSource(f.probe,2);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.LOCAL && !HandoffService.manualHandoff(TARGET),
+    "only a local report confirms takeover");
+  f.audioSource(f.probe,2,0);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,"idle clears ownership display");
+  f.audioSource(f.probe,4);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,"unrecognized host is not local");
+  f.audioSource(f.probe,2);
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,"disconnect clears stale local source");
+  expect(f.connects==0 && f.disconnects==0 && f.claims()==0,"no profile cycling or automatic claim");
+  f.service.onDestroy();
+ }
+ static void smartRouterReady()throws Exception{
+  CompanionLink.optIn=true;
+  HandoffFixture f=new HandoffFixture();
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  playback(player,3);
+  f.probe.listener.ready();
+  f.handler.advanceBy(200);
+  expect(f.connects==1 && f.claims()==0,"AACP ready preserves pending profile connect");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  enableTargetOutputRoute(f.service);
+  playback(player,2);
+  f.handler.advanceBy(5100);
+  expect(f.disconnects==1,"idle release while AACP ready");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  expect(HandoffService.executeShortcutAction(ShortcutActionPolicy.Action.MANUAL_HANDOFF).accepted,"sidebar take");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  expect(HandoffService.executeShortcutAction(ShortcutActionPolicy.Action.MANUAL_YIELD).accepted,"sidebar yield");
+  expect(f.connects==2 && f.disconnects==2 && f.claims()==0,"profile controls only");
+  f.service.onDestroy();
  }
  static void rootlessLoop()throws Exception{
   CompanionLink.optIn=true;
@@ -1197,12 +1248,14 @@ public class HandoffLifecycleTest {
   expect(HandoffService.manualYield(TARGET),"manual yield pauses active player and releases A2DP+HFP");
   expect(player.paused==1 && f.disconnects==2 && headsetDisconnects[0]==2,"manual yield disconnects both profiles");
   f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
-  // Once AAP channel becomes ready (Route B), rootless fallback stays dormant.
+  // Wait beyond the manual yield guard before starting a new playback.
   f.probe.listener.ready();
-  f.handler.advanceBy(3000);
+  android.os.SystemClock.now += 4100;
+  f.handler.advanceBy(4100);
   playback(player,2);
   playback(player,3);
-  expect(f.connects==2,"AAP ready path suppresses rootless fallback");
+  f.handler.advanceBy(200);
+  expect(f.connects==3 && f.claims()==0,"AACP ready keeps Smart Router active");
   f.service.onDestroy();
  }
  static void speakerRouteSkipsHandoffAndManualTakeWorks()throws Exception{
@@ -1886,7 +1939,10 @@ public class HandoffLifecycleTest {
 
   state[0]=BluetoothProfile.STATE_CONNECTING;
   listener.onA2dpStateChanged(TARGET,state[0]);
-  expect(disconnects[0]==2,"a late A2DP reconnect cannot interrupt the confirmed remote stream");
+  expect(disconnects[0]==1,"passive CONNECTING while yielded is not aborted in flight to avoid 1->0 toast");
+  state[0]=BluetoothProfile.STATE_CONNECTED;
+  listener.onA2dpStateChanged(TARGET,state[0]);
+  expect(disconnects[0]==2,"a late A2DP CONNECTED reconnect is torn down cleanly");
   state[0]=BluetoothProfile.STATE_DISCONNECTED;
   listener.onA2dpStateChanged(TARGET,state[0]);
 
@@ -1899,7 +1955,10 @@ public class HandoffLifecycleTest {
   probe.listener.packet(routeChatter);
   state[0]=BluetoothProfile.STATE_CONNECTING;
   listener.onA2dpStateChanged(TARGET,state[0]);
-  expect(disconnects[0]==3,"peer media remains protected while the earbuds report no source");
+  expect(disconnects[0]==2,"passive CONNECTING while peer media active does not abort in flight");
+  state[0]=BluetoothProfile.STATE_CONNECTED;
+  listener.onA2dpStateChanged(TARGET,state[0]);
+  expect(disconnects[0]==3,"peer media remains protected when passive A2DP reaches CONNECTED");
   state[0]=BluetoothProfile.STATE_DISCONNECTED;
   listener.onA2dpStateChanged(TARGET,state[0]);
   SystemClock.now+=3_000;
@@ -2006,7 +2065,9 @@ public class HandoffLifecycleTest {
   expect(inFlightSummary.level==StatusSummary.Level.ATTENTION && inFlightSummary.primaryAction==StatusSummary.PrimaryAction.MANUAL_HANDOFF,
    "in-flight yield with connected A2DP must not report NORMAL");
   f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTING);
-  expect(f.disconnects==2,"in-flight YIELDED continues suppressing passive A2DP reconnects");
+  expect(f.disconnects==1,"in-flight YIELDED does not abort passive CONNECTING to avoid 1->0 toast");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  expect(f.disconnects==2,"in-flight YIELDED suppresses passive CONNECTED reconnects");
   f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
   SessionStatus confirmed=HandoffService.sessionStatus(TARGET);
   expect(confirmed.audioYielded && !confirmed.audioYieldPending,"confirmed DISCONNECTED promotes sessionStatus to audioYielded");
@@ -2150,6 +2211,58 @@ public class HandoffLifecycleTest {
   expect(player.played==1,"re-inserting earbud within threshold resumes ear-paused player");
   f.service.onDestroy();
  }
+ static void yieldedStandbyAndWakeup()throws Exception{
+  AapProbe.failStart=false;AapProbe.created.clear();
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  f.probe.listener.packet(RoutingPackets.ownership(false));
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  int probesBeforeEnd=AapProbe.created.size();
+  // Earbuds drop ACL (0x14) after yield: must enter standby without 5s reconnect loop.
+  f.probe.listener.ended();
+  f.handler.advanceBy(30_000);
+  expect(AapProbe.created.size()==probesBeforeEnd,"yielded ACL disconnect enters standby without auto-reconnecting");
+  SessionStatus standbyStatus=HandoffService.sessionStatus(TARGET);
+  expect(standbyStatus.audioYielded && !standbyStatus.channelReady,"standby keeps audioYielded true");
+  StatusSummary standbySummary=HandoffService.evaluateSummary(f.service,TARGET,false);
+  expect(standbySummary.level==StatusSummary.Level.NORMAL && standbySummary.headline.contains("已让出"),
+   "yielded standby reports NORMAL yielded summary");
+  // Auto-started service must not stop itself while waiting in yielded standby.
+  Field autoStarted=HandoffService.class.getDeclaredField("autoStartedSession");
+  autoStarted.setAccessible(true);
+  autoStarted.setBoolean(f.service,true);
+  HandoffService.stopAutoStartedSession(TARGET);
+  expect(!f.service.stopRequested,"auto-started yielded standby service stays alive for local playback wakeup");
+  // Local playback wakes control session and takes back audio once peer is reported.
+  MediaController player=new MediaController("wake.player",PlaybackState.STATE_PLAYING);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  expect(AapProbe.created.size()==probesBeforeEnd+1,"local playback wakes yielded standby control session");
+  AapProbe woken=AapProbe.created.get(AapProbe.created.size()-1);
+  woken.listener.ready();
+  woken.listener.packet(hosts(2,3));
+  expect(f.connects==1 && woken.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.hijack(PEER))),
+   "woken session claims ownership and reconnects A2DP once peer is reported");
+  // Yield again into standby, then wake via explicit manualHandoff.
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  f.handler.advanceBy(5000);
+  player.setPlaybackState(PlaybackState.STATE_PAUSED);
+  player.callbacks.iterator().next().onPlaybackStateChanged(new PlaybackState(PlaybackState.STATE_PAUSED));
+  woken.listener.packet(RoutingPackets.ownership(false));
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  woken.listener.ended();
+  int probesBeforeManual=AapProbe.created.size();
+  f.handler.advanceBy(15_000);
+  expect(AapProbe.created.size()==probesBeforeManual,"second yielded disconnect stays quiet in standby");
+  expect(HandoffService.manualHandoff(TARGET),"manualHandoff accepts wakeup request from yielded standby");
+  expect(AapProbe.created.size()==probesBeforeManual+1,"manualHandoff wakes control session");
+  AapProbe manualWoken=AapProbe.created.get(AapProbe.created.size()-1);
+  manualWoken.listener.ready();
+  manualWoken.listener.packet(hosts(2,3));
+  expect(f.connects==2 && manualWoken.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.hijack(PEER,"ManualRoute"))),
+   "manualHandoff completes ManualRoute takeover and reconnects A2DP");
+  f.service.onDestroy();
+ }
 }''',
 }
 
@@ -2185,8 +2298,10 @@ class HandoffLifecycleTests(unittest.TestCase):
     def test_session_lifecycle_no_duplicate_connections_and_clean_stop(self):
         self.run_scenario('session-lifecycle')
 
-    def test_sync_only(self):
-        self.run_scenario('sync-only')
+    def test_smart_router(self):
+        self.run_scenario('smart-sync')
+        self.run_scenario('smart-ready')
+        self.run_scenario('smart-source')
 
     def test_rootless_service_loop(self):
         self.run_scenario('rootless-loop')
@@ -2277,6 +2392,9 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_ear_detection_pause_and_resume(self):
         self.run_scenario('ear-detection-pause-resume')
+
+    def test_yielded_standby_and_wakeup(self):
+        self.run_scenario('yielded-standby-and-wakeup')
 
     def run_scenario(self, scenario):
         jdk = Path(os.environ['JAVA_HOME']) / 'bin' if os.environ.get('JAVA_HOME') else None

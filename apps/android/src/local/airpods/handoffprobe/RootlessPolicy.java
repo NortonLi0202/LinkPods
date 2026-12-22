@@ -1,6 +1,6 @@
 package local.airpods.handoffprobe;
 
-/** Only release a connection observed after our own accepted request. */
+/** Release links we acquired or confirmed as the output of local playback. */
 final class RootlessPolicy {
     static final long CONNECT_WINDOW_MS = 6000L;
     static final long COOLDOWN_MS = 2000L;
@@ -25,6 +25,8 @@ final class RootlessPolicy {
             until = 0;
         }
     }
+
+    void onTargetPlayback() { acquired = true; }
 
     boolean release(long now, boolean idle, boolean safe) {
         if (!acquired || !idle || !safe) return false;

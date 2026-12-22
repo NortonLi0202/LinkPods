@@ -58,7 +58,7 @@ public final class WidgetStatePolicy {
                     "保持本机");
         }
 
-        boolean routingEnabled = session.mode.allowsRouting() && !session.syncOnly;
+        boolean routingEnabled = session.mode.allowsRouting();
         boolean listeningReady = session.channelReady && earbud != null && earbud.ready;
         Integer currentMode = listeningReady ? earbud.value(EarbudCommands.LISTENING_MODE) : null;
 
@@ -71,15 +71,15 @@ public final class WidgetStatePolicy {
             } else {
                 badge = "已连接";
             }
-        } else if (routingEnabled && session.fallbackEnabled) {
-            badge = "免 Root 交接";
+        } else if (routingEnabled && session.smartRouter) {
+            badge = "Smart Router";
         } else {
             badge = "连接中";
         }
 
         String detail = formatDetail(session, earbud, audio, listeningReady, routingEnabled);
         String cycleLabel = formatCycleLabel(earbud, listeningReady, currentMode);
-        boolean keepLocalActive = routingEnabled && listeningReady && keepLocal;
+        boolean keepLocalActive = routingEnabled && !session.smartRouter && listeningReady && keepLocal;
         String keepLocalLabel = keepLocalActive ? "保持本机 ✓" : "保持本机";
 
         return new WidgetState(
@@ -105,14 +105,14 @@ public final class WidgetStatePolicy {
             if (!battery.isEmpty()) return battery;
             return "控制通道已就绪，等待电量回报";
         }
-        if (routingEnabled && session.fallbackEnabled) {
+        if (routingEnabled && session.smartRouter) {
             if (audio != null && audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED) {
                 return "音频未在本机 · 点「切到本机」接回";
             }
             if (audio != null && SamsungAudioPolicy.isTargetOutputConfirmed(audio)) {
-                return "本机输出中 · 点「让出音频」释放";
+                return "蓝牙已连接 · 点「让出音频」释放";
             }
-            return "免 Root 交接已就绪";
+            return "Smart Router 已就绪";
         }
         return session.controlDescription.isEmpty() ? "正在建立耳机控制通道…" : session.controlDescription;
     }

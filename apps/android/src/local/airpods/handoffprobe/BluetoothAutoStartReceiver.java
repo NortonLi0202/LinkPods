@@ -116,6 +116,9 @@ public final class BluetoothAutoStartReceiver extends BroadcastReceiver {
             cancelPendingStop();
             boolean optedIn = isAutoStartOptedIn(context);
             boolean running = HandoffService.isRunning();
+            if (running) {
+                HandoffService.onSystemBluetoothConnected(address);
+            }
             AutoStartPolicy.ConnectDecision decision =
                     POLICY.onTargetConnected(address, saved.target, optedIn, true, running);
             if (decision == AutoStartPolicy.ConnectDecision.START_AUTO_HANDOFF) {
