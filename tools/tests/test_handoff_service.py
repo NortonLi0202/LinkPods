@@ -1007,6 +1007,9 @@ public class HandoffLifecycleTest {
    case "audio-snapshot":audioSnapshotObservation();break;
    case "session-lifecycle":sessionLifecycleStability();break;
    case "rootless":rootless();break;
+   case "smart-recovery":smartRecovery();break;
+   case "smart-cooldown":smartCooldown();break;
+   case "simulate-rootless":simulateRootless();break;
    case "smart-source":smartSource();break;
    case "smart-ready":smartRouterReady();break;
    case "smart-sync":smartSync();break;
@@ -1096,6 +1099,74 @@ public class HandoffLifecycleTest {
   CompanionLink.optIn=false;
   HandoffService.onSmartRouterChanged(TARGET,false);
   expect(HandoffService.manualHandoff(TARGET) && f.claims()==1,"normal actions restored");
+  f.service.onDestroy();
+ }
+ static void simulateRootless()throws Exception{
+  HandoffService s=service(new MediaSessionManager());
+  s.prefs.edit().putBoolean("simulateRootless",true).putString("local",SELF).putString("peer",PEER).apply();
+  s.onCreate();
+  s.onStartCommand(new Intent().putExtra("address",TARGET).putExtra("local_mac",SELF)
+    .putExtra("peer_address",PEER).putExtra("native_backend_ready",true),0,1);
+  DeviceConfig config=(DeviceConfig)get(s,"deviceConfig");
+  expect(config.local.isEmpty() && config.peer.isEmpty() && SELF.equals(s.prefs.getString("local","")),
+    "ignore saved identity and extras without erasing normal config");
+  AapProbe probe=AapProbe.created.get(0);
+  probe.listener.failure(AapProbe.Failure.COMPATIBILITY_REQUIRED);
+  probe.listener.ended();
+  expect(HandoffService.capabilities(TARGET).phase==ConnectionPolicy.Phase.FAILED,
+    "even explicit compatibility failure cannot prepare root while simulating");
+  s.onDestroy();
+ }
+ static void smartRecovery()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  f.audioSource(f.probe,3);
+  expect(HandoffService.manualHandoff(TARGET),"manual switch requested");
+  expect(!HandoffService.manualHandoff(TARGET),"no duplicate while waiting");
+  f.handler.advanceBy(1999);
+  expect(f.disconnects==0,"allow time for source confirmation");
+  f.handler.advanceBy(1);
+  expect(f.disconnects==1,"one recovery disconnect");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  f.handler.advanceBy(1999);
+  expect(f.connects==0,"wait for link cooldown");
+  f.handler.advanceBy(1);
+  f.handler.advanceBy(15000);
+  expect(f.connects==1 && f.disconnects==1 && f.claims()==0,"one reconnect only");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  expect(HandoffService.manualHandoff(TARGET),"next manual request");
+  f.audioSource(f.probe,2);
+  f.handler.advanceBy(3000);
+  expect(f.disconnects==1,"confirmed takeover skips recovery");
+  f.audioSource(f.probe,3);
+  expect(HandoffService.manualHandoff(TARGET),"request before call");
+  f.listener.onAudioModeChanged(AudioManager.MODE_IN_COMMUNICATION);
+  f.handler.advanceBy(3000);
+  expect(f.disconnects==1,"call cancels recovery");
+  expect(HandoffService.manualHandoff(TARGET),"request before mode change");
+  CompanionLink.optIn=false;
+  HandoffService.onSmartRouterChanged(TARGET,false);
+  f.handler.advanceBy(4000);
+  expect(f.disconnects==1,"mode change cancels recovery");
+  f.service.onDestroy();
+ }
+ static void smartCooldown()throws Exception{
+  CompanionLink.optIn=true;
+  HandoffFixture f=new HandoffFixture();
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  android.os.SystemClock.now+=1000;
+  playback(player,3);
+  android.os.SystemClock.now+=150;
+  f.handler.advanceBy(150);
+  expect(f.connects==0,"still cooling down");
+  android.os.SystemClock.now+=850;
+  f.handler.advanceBy(850);
+  expect(f.connects==1,"one recheck accepts sustained playback");
   f.service.onDestroy();
  }
  static void smartSource()throws Exception{
@@ -2297,6 +2368,13 @@ class HandoffLifecycleTests(unittest.TestCase):
 
     def test_session_lifecycle_no_duplicate_connections_and_clean_stop(self):
         self.run_scenario('session-lifecycle')
+
+    def test_simulate_rootless(self):
+        self.run_scenario('simulate-rootless')
+
+    def test_smart_recovery(self):
+        self.run_scenario('smart-recovery')
+        self.run_scenario('smart-cooldown')
 
     def test_smart_router(self):
         self.run_scenario('smart-sync')

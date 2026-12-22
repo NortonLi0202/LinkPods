@@ -14,6 +14,10 @@ final class RootlessPolicy {
         return true;
     }
 
+    long cooldownRemaining(long now) {
+        return acquired || now < until ? 0 : Math.max(0L, blockedUntil - now);
+    }
+
     void rejected() { until = 0; }
 
     void profile(long now, boolean connected) {

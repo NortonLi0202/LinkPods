@@ -3,7 +3,7 @@
   "name": "LinkPods",
   "product": {
     "version": "2.0",
-    "version_code": 212,
+    "version_code": 213,
     "package": "lp.pods",
     "source": "apps/android",
     "artifact": "apps/android/build/release/LinkPods-v2.0-SmartRouter.apk"

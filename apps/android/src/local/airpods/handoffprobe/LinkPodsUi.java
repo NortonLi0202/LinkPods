@@ -58,6 +58,7 @@ final class LinkPodsUi {
         void disableHandoff();
         void manualHandoff();
         void stopConnection();
+        void setRootlessSimulation(boolean enabled);
         void stopHandoff();
         void checkEnvironment();
         void prepareBridge();
@@ -194,6 +195,7 @@ final class LinkPodsUi {
     private TextView devRoute;
     private TextView devCapability;
     private TextView devBridge;
+    private PodControls.GlassSwitch devSimulationSwitch;
     private TextView devMedia;
     private TextView devAutoStart;
     private LinearLayout devBridgeCard;
@@ -939,6 +941,7 @@ final class LinkPodsUi {
             devRoute = null;
             devCapability = null;
             devBridge = null;
+            devSimulationSwitch = null;
             devMedia = null;
             devAutoStart = null;
             devBridgeCard = null;
@@ -1388,15 +1391,30 @@ final class LinkPodsUi {
         if (directOnly) {
             titled(listRow(devBridgeCard), "此包仅支持直连", "未包含兼容桥接。无法直连时，系统蓝牙仍可单独使用。", t.ink);
         } else {
-            devActionRow(devBridgeCard, "检查 Root 与运行环境", "仅用于排查兼容性，不会开启自动交接", t.accent, actions::checkEnvironment);
-            devActionRow(devBridgeCard, "准备兼容桥接", "仅在明确缺少系统兼容能力时需要；临时 Root 需单独确认", t.accent, actions::prepareBridge);
-            addDivider(devBridgeCard);
+            LinearLayout simulation = listRow(devBridgeCard);
+            titled(simulation, "模拟无 Root", "仅直连，不检测 Root、不使用桥接或已存地址。切换会停止会话，请重新连接。不会移除系统 Root。", t.ink);
+            LinearLayout bridgeControls = column();
+            PodControls.GlassSwitch toggle = new PodControls.GlassSwitch(activity, t.dark, "模拟无 Root", v -> {
+                actions.setRootlessSimulation(v == 1);
+                boolean simulated = HandoffService.simulateRootless(activity);
+                bridgeControls.setVisibility(simulated ? View.GONE : View.VISIBLE);
+                if (devSimulationSwitch != null) devSimulationSwitch.bind(simulated, true);
+            });
+            devSimulationSwitch = toggle;
+            toggle.bind(HandoffService.simulateRootless(activity), true);
+            simulation.addView(toggle, new LinearLayout.LayoutParams(dp(58), dp(48)));
+            devBridgeCard.addView(bridgeControls, new LinearLayout.LayoutParams(-1, -2));
+            bridgeControls.setVisibility(HandoffService.simulateRootless(activity) ? View.GONE : View.VISIBLE);
+            addDivider(bridgeControls);
+            devActionRow(bridgeControls, "检查 Root 与运行环境", "仅用于排查兼容性，不会开启自动交接", t.accent, actions::checkEnvironment);
+            devActionRow(bridgeControls, "准备兼容桥接", "仅在明确缺少系统兼容能力时需要；临时 Root 需单独确认", t.accent, actions::prepareBridge);
+            addDivider(bridgeControls);
             detach(environmentStatus);
             environmentStatus.setBackground(t.rounded(t.surfaceSubtle, UiTheme.INNER_RADIUS_DP));
             environmentStatus.setPadding(dp(14), dp(12), dp(14), dp(12));
             LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2);
             ep.setMargins(dp(14), dp(12), dp(14), dp(14));
-            devBridgeCard.addView(environmentStatus, ep);
+            bridgeControls.addView(environmentStatus, ep);
         }
         body.addView(devBridgeCard, cardMargin());
         if (!directOnly) addFooterHint(body, "桥接仅使用精确匹配的兼容适配；临时 Root 需要单独确认，且会在应用数据目录写入运行文件。");
@@ -1719,7 +1737,7 @@ final class LinkPodsUi {
         capabilities = state;
         mediaGranted = mediaAllowed;
         if (devCapability != null) devCapability.setText(state == null || state.description == null ? "控制会话尚未启动" : state.description);
-        if (devBridge != null) devBridge.setText(directOnlyBuild() ? "此包仅支持直连" : EarbudUiPolicy.bridgeStatus(state));
+        if (devBridge != null) devBridge.setText(HandoffService.simulateRootless(activity) ? "模拟无 Root · 仅直连" : directOnlyBuild() ? "此包仅支持直连" : EarbudUiPolicy.bridgeStatus(state));
         if (mediaFlag == null) {
             renderSettingsPermissions();
             renderDeveloperFlags();
@@ -2135,7 +2153,8 @@ final class LinkPodsUi {
         boolean connected = audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED;
         boolean disconnected = audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED;
         if (bridgeCaption != null) {
-            bridgeCaption.setText(moving ? "正在让出音频…" : source == SessionStatus.AudioSource.UNKNOWN && connected
+            bridgeCaption.setText(autoOn && sessionStatus.smartRouter && !sessionStatus.handoffNotice.isEmpty()
+                    ? sessionStatus.handoffNotice : moving ? "正在让出音频…" : source == SessionStatus.AudioSource.UNKNOWN && connected
                     ? "蓝牙已连接 · 音源未确认" : source.label);
         }
         boolean allowHandoffBtn = autoOn && canControl && (sessionStatus.smartRouter
@@ -2397,7 +2416,7 @@ final class LinkPodsUi {
     }
 
     private String developerBuildLabel() {
-        long code = 212L;
+        long code = 213L;
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             if (info != null) code = info.getLongVersionCode();

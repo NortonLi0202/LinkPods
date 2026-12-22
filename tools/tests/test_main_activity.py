@@ -126,7 +126,8 @@ public class Context {
  public void registerReceiver(BroadcastReceiver r,IntentFilter f,int flags){}
  public void unregisterReceiver(BroadcastReceiver r){}
  public FileOutputStream openFileOutput(String name,int mode)throws IOException{throw new IOException("host logging disabled");}
- public SharedPreferences getSharedPreferences(String name,int mode){return new SharedPreferences();}
+ private final SharedPreferences prefs=new SharedPreferences();
+ public SharedPreferences getSharedPreferences(String name,int mode){return prefs;}
  public ComponentName startForegroundService(Intent i){startedServices.add(i);if(serviceStarter!=null)serviceStarter.accept(i);return null;}
  public ComponentName startService(Intent i){return null;}
  public boolean stopService(Intent i){return true;}
@@ -134,10 +135,11 @@ public class Context {
 }''',
     'android/content/SharedPreferences.java': '''package android.content;
 public class SharedPreferences {
- public String getString(String k,String d){return d;}
- public boolean getBoolean(String k,boolean d){return d;}
+ final java.util.Map<String,String> data=new java.util.HashMap<>();
+ public String getString(String k,String d){return data.getOrDefault(k,d);}
+ public boolean getBoolean(String k,boolean d){return Boolean.parseBoolean(getString(k,Boolean.toString(d)));}
  public Editor edit(){return new Editor();}
- public static class Editor {public Editor putString(String k,String v){return this;}public Editor putBoolean(String k,boolean v){return this;}public void apply(){}}
+ public class Editor {public Editor putString(String k,String v){data.put(k,v);return this;}public Editor putBoolean(String k,boolean v){return putString(k,Boolean.toString(v));}public void apply(){}}
 }''',
     'android/content/Intent.java': '''package android.content;
 import java.util.*;
@@ -353,7 +355,7 @@ final class LinkPodsUi {
  interface Actions {
   void openBluetooth();void requestNearby();void openMediaAccess();void requestNotifications();
   void refreshDevices();void connectEarbuds();void enableHandoff();void disableHandoff();void manualHandoff();
-  void stopConnection();void stopHandoff();void checkEnvironment();void prepareBridge();
+  void stopConnection();void setRootlessSimulation(boolean enabled);void stopHandoff();void checkEnvironment();void prepareBridge();
   boolean setSetting(int id,int value);String deviceName();String connectionStatus();
   void runPrimaryAction(StatusSummary.PrimaryAction action);
   default void manualYield(){}
@@ -392,6 +394,7 @@ class RootEnvironment {
   public boolean awaitTermination(long t,java.util.concurrent.TimeUnit u){return true;}
   public void execute(Runnable r){r.run();}
  };
+ static int preparations;
  static boolean nextUsable=true,nextTempSupported=false;
  static RootAccess.Status nextStatus=RootAccess.Status.EXISTING_ROOT;
  static class Lease {boolean sameInstance(Lease l){return this==l;}}
@@ -405,6 +408,7 @@ class RootEnvironment {
  static void markBridgeStopping(Prepared p){}
  static boolean stopOwnedBridge(Prepared p){return true;}
  static Prepared prepare(android.content.Context c,String a,boolean enable,boolean allowTemp){
+  preparations++;
   Prepared p=new Prepared();
   p.targetAddress=a==null?"":a;p.local="AA:BB:CC:DD:EE:02";p.adapterId="sm-x810";
   p.bridgeOwned=nextUsable;p.temporarySupported=nextTempSupported;
@@ -467,6 +471,19 @@ public class MainActivityTest {
   BluetoothAdapter.bonded.add(new BluetoothDevice(TARGET,"AirPods Pro"));
   BluetoothAdapter.bonded.add(new BluetoothDevice(OTHER,"Other Pods"));
 
+  MainActivity simulation=createActivity(null);
+  simulation.getSharedPreferences("devices",0).edit().putString("target",TARGET).putString("local",SELF).putString("peer",PEER).apply();
+  LinkPodsUi.Actions simulationActions=((LinkPodsUi)get(simulation,"ui")).actions;
+  simulationActions.setRootlessSimulation(true);
+  simulationActions.checkEnvironment();simulationActions.prepareBridge();
+  expect(RootEnvironment.preparations==0,"simulation blocks explicit Root checks and preparation");
+  simulationActions.connectEarbuds();
+  expect(simulation.startedServices.get(0).getStringExtra("local_mac").isEmpty(),"simulation hides cached identity");
+  expect(BluetoothAutoStartReceiver.loadSavedConfig(simulation).peer.isEmpty(),"auto-start uses simulated identity");
+  simulationActions.setRootlessSimulation(false);
+  simulationActions.connectEarbuds();
+  expect(SELF.equals(simulation.startedServices.get(1).getStringExtra("local_mac")),"restores local identity");
+  simulation.onDestroy();
   // Scenario 1: AUTO_HANDOFF running -> reopen Activity fresh (null Bundle) -> prepareBridge preserves AUTO_HANDOFF.
   runningService(TARGET,SessionMode.AUTO_HANDOFF);
   RootEnvironment.nextUsable=true;RootEnvironment.nextTempSupported=false;RootEnvironment.nextStatus=RootAccess.Status.EXISTING_ROOT;

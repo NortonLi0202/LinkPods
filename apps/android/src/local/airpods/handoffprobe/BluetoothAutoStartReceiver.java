@@ -206,9 +206,13 @@ public final class BluetoothAutoStartReceiver extends BroadcastReceiver {
                 || state == SamsungAudioSnapshot.ConnectionState.CONNECTING;
     }
 
-    private static DeviceConfig loadSavedConfig(Context context) {
+    static DeviceConfig loadSavedConfig(Context context) {
         SharedPreferences prefs = devicePrefs(context);
         Map<String, String> values = new HashMap<>();
+        if (HandoffService.simulateRootless(context)) {
+            values.put("target", prefs.getString("simulationTarget", prefs.getString("target", null)));
+            return DeviceConfig.restore(values);
+        }
         for (String key : new String[]{"target", "local", "peer"}) {
             values.put(key, prefs.getString(key, null));
         }

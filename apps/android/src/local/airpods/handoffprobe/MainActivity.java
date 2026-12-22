@@ -48,13 +48,6 @@ public class MainActivity extends Activity {
     private String preparedLocalAddress="";
     private SessionMode requestedMode = SessionMode.CONTROL_ONLY;
 
-    private DeviceConfig loadDeviceConfig() {
-        android.content.SharedPreferences preferences = getSharedPreferences("devices", MODE_PRIVATE);
-        java.util.Map<String,String> values = new java.util.HashMap<>();
-        for (String key : new String[]{"target", "local", "peer"}) values.put(key, preferences.getString(key, null));
-        return DeviceConfig.restore(values);
-    }
-
     private final SamsungAudioMonitor.Listener audioMonitorListener = new SamsungAudioMonitor.Listener() {
         @Override public void onAudioSnapshotChanged(SamsungAudioSnapshot snapshot) {
             if (destroyed || ui == null) return;
@@ -120,6 +113,19 @@ public class MainActivity extends Activity {
             @Override public void manualHandoff() { requestManualHandoff(); }
             @Override public void manualYield() { requestManualYield(); }
             @Override public void stopConnection() { stopSession(); }
+            @Override public void setRootlessSimulation(boolean enabled) {
+                if (enabled == HandoffService.simulateRootless(MainActivity.this)) return;
+                if (environmentRequests.pending()) {
+                    showUiNotice("请等待运行环境检查结束");
+                    return;
+                }
+                getSharedPreferences("devices", MODE_PRIVATE).edit().putBoolean("simulateRootless", enabled).apply();
+                savedConfig = BluetoothAutoStartReceiver.loadSavedConfig(MainActivity.this);
+                preparedLocalAddress = "";
+                environmentStatus = enabled ? "模拟无 Root 已开启" : "Root 尚未检测；直连无需此项";
+                stopSession();
+                showUiNotice("模式已切换，请重新连接耳机");
+            }
             @Override public void stopHandoff() { stopSession(); }
             @Override public void checkEnvironment() { prepareEnvironment(false); }
             @Override public void prepareBridge() { prepareEnvironment(true,false); }
@@ -218,7 +224,7 @@ public class MainActivity extends Activity {
         SamsungAudioSnapshot audioSnap = currentAudioSnapshot(address);
         ConnectionPolicy.Snapshot caps = HandoffService.capabilities(address);
         boolean mediaOk = mediaAccessGranted();
-        boolean bridgeRequired = !session.channelReady && caps != null && caps.compatibilityRequired;
+        boolean bridgeRequired = !session.channelReady && caps != null && caps.compatibilityRequired && !HandoffService.simulateRootless(this);
         StatusSummary summary = StatusSummaryPolicy.evaluate(
                 hasPermission(), mediaOk, target != null, session, observed, audioSnap, bridgeRequired);
         ui.bind(observed,address,session);
@@ -434,7 +440,7 @@ public class MainActivity extends Activity {
         try {
             adapter = getSystemService(BluetoothManager.class).getAdapter();
             if (adapter == null || !adapter.isEnabled()) { log("请先在系统设置开启蓝牙。"); return; }
-            savedConfig = loadDeviceConfig();
+            savedConfig = BluetoothAutoStartReceiver.loadSavedConfig(this);
             String previous = selected() == null ? (restoredTarget != null ? restoredTarget : savedConfig == null ? null : savedConfig.target) : selected().getAddress();
             restoredTarget=null;
             devices.clear();
@@ -578,6 +584,10 @@ public class MainActivity extends Activity {
     }
 
     private void prepareEnvironment(boolean enable,boolean allowTemporary,final SessionMode launchMode) {
+        if (HandoffService.simulateRootless(this)) {
+            showUiNotice("模拟无 Root 期间只使用直连");
+            return;
+        }
         if (environmentRequests.pending()) { log("正在检查运行环境，请等待。"); return; }
         if (enable && (!hasPermission() || selected()==null)) { log("请先授权并选择耳机。"); return; }
         long request=environmentRequests.begin();
@@ -666,17 +676,28 @@ public class MainActivity extends Activity {
     private void startServicePrepared(SessionMode mode) {
         BluetoothDevice target = selected();
         if (target == null || !hasPermission()) {queueBridgeStop(bridgeToStart);bridgeToStart=null;return;}
+        final boolean simulated = HandoffService.simulateRootless(this);
         final DeviceConfig config;
         try {
             String local = preparedLocalAddress.isEmpty() ? null : preparedLocalAddress;
             if (local == null && savedConfig != null) local = savedConfig.local;
             String peer = null;
             if (peer == null && savedConfig != null && savedConfig.target.equalsIgnoreCase(target.getAddress())) peer = savedConfig.peer;
-            config = DeviceConfig.create(target.getAddress(), local, peer);
+            config = DeviceConfig.create(target.getAddress(), simulated ? "" : local, simulated ? "" : peer);
         } catch (IllegalArgumentException error) {queueBridgeStop(bridgeToStart);bridgeToStart=null;log(error.getMessage());return;}
         android.content.SharedPreferences.Editor editor = getSharedPreferences("devices", MODE_PRIVATE).edit();
-        for (java.util.Map.Entry<String,String> entry : config.save().entrySet()) editor.putString(entry.getKey(), entry.getValue());
-        editor.apply(); savedConfig = config;
+        if (!simulated) {
+            for (java.util.Map.Entry<String,String> entry : config.save().entrySet()) editor.putString(entry.getKey(), entry.getValue());
+            editor.apply();
+            savedConfig = config;
+        } else {
+            // Keep the original device identity intact for the normal session.
+            editor.putString("simulationTarget", config.target).apply();
+            savedConfig = config;
+            nativeBackendReady = false;
+            queueBridgeStop(bridgeToStart);
+            bridgeToStart = null;
+        }
         Intent service = new Intent(this, HandoffService.class)
             .putExtra("address", config.target)
             .putExtra("local_mac", config.local)
