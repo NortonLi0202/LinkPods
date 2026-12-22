@@ -1891,7 +1891,7 @@ final class LinkPodsUi {
             return "此设备需要额外的兼容设置";
         }
         if (summary.headline.contains("已让出")) {
-            return "声音在其他设备";
+            return "本机已让出音频";
         }
         if (summary.headline.contains("正在让出")) {
             return "正在交给其他设备…";
@@ -2115,33 +2115,23 @@ final class LinkPodsUi {
             autoSwitchToggle.bind(autoOn, toggleEnabled);
         }
 
-        int owner = HaloViews.AudioBridgeView.OWNER_UNKNOWN;
-        boolean moving = false;
-        if (sessionStatus != null && sessionStatus.audioYieldPending) {
-            owner = HaloViews.AudioBridgeView.OWNER_REMOTE;
-            moving = true;
-        } else if (sessionStatus != null && sessionStatus.audioYielded
-                && (audioSnapshot == null || audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED)) {
-            owner = HaloViews.AudioBridgeView.OWNER_REMOTE;
-        } else if (audioSnapshot != null && SamsungAudioPolicy.isTargetOutputConfirmed(audioSnapshot)) {
-            owner = HaloViews.AudioBridgeView.OWNER_HERE;
-        } else if (audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED) {
-            owner = HaloViews.AudioBridgeView.OWNER_HERE;
-        } else if (audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED && running) {
-            owner = HaloViews.AudioBridgeView.OWNER_REMOTE;
-        }
-
+        SessionStatus.AudioSource source = running ? sessionStatus.audioSource : SessionStatus.AudioSource.UNKNOWN;
+        boolean moving = running && sessionStatus.audioYieldPending;
+        int owner = source == SessionStatus.AudioSource.LOCAL ? HaloViews.AudioBridgeView.OWNER_HERE
+                : source == SessionStatus.AudioSource.REMOTE ? HaloViews.AudioBridgeView.OWNER_REMOTE
+                : HaloViews.AudioBridgeView.OWNER_UNKNOWN;
         audioBridge.bind(owner, moving);
 
+        boolean connected = audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED;
+        boolean disconnected = audioSnapshot != null && audioSnapshot.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED;
         if (bridgeCaption != null) {
-            if (moving) bridgeCaption.setText("正在交给其他设备…");
-            else if (owner == HaloViews.AudioBridgeView.OWNER_HERE) bridgeCaption.setText("声音在本机");
-            else if (owner == HaloViews.AudioBridgeView.OWNER_REMOTE) bridgeCaption.setText("声音在其他设备");
-            else bridgeCaption.setText("未确认声音去向");
+            bridgeCaption.setText(moving ? "正在让出音频…" : source == SessionStatus.AudioSource.UNKNOWN && connected
+                    ? "蓝牙已连接 · 音源未确认" : source.label);
         }
-
-        boolean allowHandoffBtn = autoOn && canControl && owner != HaloViews.AudioBridgeView.OWNER_HERE;
-        boolean allowYieldBtn = autoOn && sessionStatus.smartRouter && canControl && owner == HaloViews.AudioBridgeView.OWNER_HERE;
+        boolean allowHandoffBtn = autoOn && canControl && (sessionStatus.smartRouter
+                ? disconnected || (connected && sessionStatus.canRequestManualRoute)
+                : source != SessionStatus.AudioSource.LOCAL);
+        boolean allowYieldBtn = autoOn && sessionStatus.smartRouter && connected;
         setButtonEnabled(btnSwitchHere, allowHandoffBtn);
         setButtonEnabled(btnYieldAway, allowYieldBtn);
 
@@ -2397,7 +2387,7 @@ final class LinkPodsUi {
     }
 
     private String developerBuildLabel() {
-        long code = 211L;
+        long code = 212L;
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             if (info != null) code = info.getLongVersionCode();

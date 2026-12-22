@@ -110,7 +110,7 @@ public final class WidgetStatePolicy {
                 return "音频未在本机 · 点「切到本机」接回";
             }
             if (audio != null && SamsungAudioPolicy.isTargetOutputConfirmed(audio)) {
-                return "本机输出中 · 点「让出音频」释放";
+                return "蓝牙已连接 · 点「让出音频」释放";
             }
             return "Smart Router 已就绪";
         }

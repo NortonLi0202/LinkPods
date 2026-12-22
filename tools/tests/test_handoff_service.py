@@ -1007,6 +1007,7 @@ public class HandoffLifecycleTest {
    case "audio-snapshot":audioSnapshotObservation();break;
    case "session-lifecycle":sessionLifecycleStability();break;
    case "rootless":rootless();break;
+   case "smart-source":smartSource();break;
    case "smart-ready":smartRouterReady();break;
    case "smart-sync":smartSync();break;
    case "rootless-loop":rootlessLoop();break;
@@ -1064,6 +1065,8 @@ public class HandoffLifecycleTest {
   f.audioSource(f.probe,3);
   f.probe.listener.packet(RoutingPackets.ownership(false));
   f.handler.advanceBy(6000);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.REMOTE,"active peer beats Android route");
+  f.audioSource(f.probe,2);
   playback(player,PlaybackState.STATE_PAUSED);
   playback(player,PlaybackState.STATE_PLAYING);
   f.handler.advanceBy(6000);
@@ -1093,6 +1096,38 @@ public class HandoffLifecycleTest {
   CompanionLink.optIn=false;
   HandoffService.onSmartRouterChanged(TARGET,false);
   expect(HandoffService.manualHandoff(TARGET) && f.claims()==1,"normal actions restored");
+  f.service.onDestroy();
+ }
+ static void smartSource()throws Exception{
+  HandoffFixture f=new HandoffFixture();
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,
+    "Android output alone cannot confirm the AirPods source");
+  f.audioSource(f.probe,3);
+  SessionStatus remote=HandoffService.sessionStatus(TARGET);
+  expect(remote.audioSource==SessionStatus.AudioSource.REMOTE && remote.canRequestManualRoute,"peer audio enables takeover");
+  StatusSummary summary=StatusSummaryPolicy.evaluate(true,true,true,remote,null,
+    ((SamsungAudioMonitor)get(f.service,"audioMonitor")).snapshot(TARGET),false);
+  expect(summary.headline.contains("其他设备") && summary.primaryAction==StatusSummary.PrimaryAction.MANUAL_HANDOFF,
+    "notification shows peer despite connected local A2DP");
+  f.probe.packets.clear();
+  expect(HandoffService.executeShortcutAction(ShortcutActionPolicy.Action.MANUAL_HANDOFF).accepted,"connected sidebar take");
+  expect(f.probe.packets.size()==1 && Arrays.equals(f.probe.packets.get(0),RoutingPackets.hijack(PEER,"ManualRoute")),
+    "one explicit manual route request");
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.REMOTE,"request is not confirmation");
+  f.audioSource(f.probe,2);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.LOCAL && !HandoffService.manualHandoff(TARGET),
+    "only a local report confirms takeover");
+  f.audioSource(f.probe,2,0);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,"idle clears ownership display");
+  f.audioSource(f.probe,4);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,"unrecognized host is not local");
+  f.audioSource(f.probe,2);
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,"disconnect clears stale local source");
+  expect(f.connects==0 && f.disconnects==0 && f.claims()==0,"no profile cycling or automatic claim");
   f.service.onDestroy();
  }
  static void smartRouterReady()throws Exception{
@@ -2266,6 +2301,7 @@ class HandoffLifecycleTests(unittest.TestCase):
     def test_smart_router(self):
         self.run_scenario('smart-sync')
         self.run_scenario('smart-ready')
+        self.run_scenario('smart-source')
 
     def test_rootless_service_loop(self):
         self.run_scenario('rootless-loop')

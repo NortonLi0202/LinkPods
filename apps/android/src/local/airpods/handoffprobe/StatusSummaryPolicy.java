@@ -59,9 +59,7 @@ public final class StatusSummaryPolicy {
                             "允许通知使用权后，本机播放与暂停时才能自动切换耳机。", StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
                 }
                 boolean disconnected = audio != null && audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED;
-                String route = audio == null ? "声音去向未知" :
-                        SamsungAudioPolicy.isTargetOutputConfirmed(audio) ? "声音在本机" :
-                        disconnected ? "等待本机播放" : "声音可能在其他设备";
+                String route = disconnected ? "等待本机播放" : "音源未确认";
                 return new StatusSummary(StatusSummary.Level.ATTENTION, "Smart Router · " + route,
                         "当前暂不可读取电量与降噪；本机播放时会自动连上耳机，暂停后自动交给其他设备。",
                         disconnected ? StatusSummary.PrimaryAction.MANUAL_HANDOFF : StatusSummary.PrimaryAction.MANUAL_YIELD);
@@ -90,9 +88,9 @@ public final class StatusSummaryPolicy {
                         StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
             }
             if (session.smartRouter) {
-                return new StatusSummary(StatusSummary.Level.NORMAL, "Smart Router",
+                return new StatusSummary(StatusSummary.Level.NORMAL, "Smart Router · " + session.audioSource.label,
                         "本机播放时连接耳机，空闲后让出音频。也可以从侧边栏手动切换。",
-                        StatusSummary.PrimaryAction.NONE);
+                        session.canRequestManualRoute ? StatusSummary.PrimaryAction.MANUAL_HANDOFF : StatusSummary.PrimaryAction.NONE);
             }
             if (!session.handoffNotice.isEmpty()) {
                 return new StatusSummary(
@@ -115,10 +113,10 @@ public final class StatusSummaryPolicy {
                         "等待系统释放蓝牙音频，稍等片刻即可。",
                         StatusSummary.PrimaryAction.MANUAL_HANDOFF);
             }
-            if (audio != null && !SamsungAudioPolicy.isTargetOutputConfirmed(audio)) {
+            if (session.audioSource != SessionStatus.AudioSource.LOCAL) {
                 return new StatusSummary(
                         StatusSummary.Level.ATTENTION,
-                        "声音可能还在其他设备",
+                        session.audioSource.label,
                         "耳机已连接；如果声音没有从这副耳机出来，可以手动切到本机。",
                         StatusSummary.PrimaryAction.MANUAL_HANDOFF);
             }
@@ -130,7 +128,7 @@ public final class StatusSummaryPolicy {
         }
 
         boolean a2dpConnected = audio != null && audio.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED;
-        String headline = a2dpConnected ? "已连接" : "已连接 · 声音在其他设备";
+        String headline = session.audioSource == SessionStatus.AudioSource.UNKNOWN ? "已连接" : "已连接 · " + session.audioSource.label;
         String detail = a2dpConnected
                 ? "当前可查看电量和调整降噪，自动切换设备已关闭。"
                 : "耳机已连接，可调整降噪；当前不干扰其他设备播放。";
@@ -213,7 +211,7 @@ public final class StatusSummaryPolicy {
             actions.add(StatusSummary.NotificationAction.mode("降噪", EarbudCommands.MODE_ANC));
         }
 
-        if (actions.size() < 3 && summary.level == StatusSummary.Level.ATTENTION && summary.hasPrimaryAction()) {
+        if (actions.size() < 3 && (summary.level == StatusSummary.Level.ATTENTION || session.canRequestManualRoute) && summary.hasPrimaryAction()) {
             actions.add(StatusSummary.NotificationAction.primary(summary.primaryAction));
             return Collections.unmodifiableList(actions);
         }

@@ -65,7 +65,7 @@ python tools/project.py check --with-local-inputs
 
 添加 `-Local3D` 后输出 `LinkPods-v2.0-SmartRouter-3D.apk`。仅需无 Root 的未签名直连包时使用 `python tools/project.py build-app --sdk <SDK目录> --local-3d`。
 
-默认完整构建输出 apps/android/build/release/LinkPods-v2.0-SmartRouter.apk：lp.pods、2.0/code211、minSdk32、ARM64、debuggable=false。构建包含交叉编译、签名和载荷验证，不安装或运行 Root。Windows aapt2 使用临时目录输出 .flat 后链接，避免该资源集的 zip 输出崩溃。
+默认完整构建输出 apps/android/build/release/LinkPods-v2.0-SmartRouter.apk：lp.pods、2.0/code212、minSdk32、ARM64、debuggable=false。构建包含交叉编译、签名和载荷验证，不安装或运行 Root。Windows aapt2 使用临时目录输出 .flat 后链接，避免该资源集的 zip 输出崩溃。
 
 图片及控件参考来源见 apps/android/UI_ASSET_NOTICES.md，通知随 APK 打包。原生高光和回弹是近似实现，不包含真实背景折射。
 

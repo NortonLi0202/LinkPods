@@ -128,7 +128,7 @@ try {
 Invoke-ProbeTool (Join-Path $probeTools 'apksigner.bat') @('verify','--verbose',$probeApk)
 Invoke-ProbeTool 'python' @((Join-Path $probeProject 'tools\standalone_payload.py'),'--verify-apk',$probeApk)
 $probeBadging = & (Join-Path $probeTools 'aapt.exe') dump badging $probeApk
-if ($LASTEXITCODE -ne 0 -or !($probeBadging -match "package: name='lp.pods' versionCode='211' versionName='2.0'") -or ($probeBadging -match 'application-debuggable')) {
+if ($LASTEXITCODE -ne 0 -or !($probeBadging -match "package: name='lp.pods' versionCode='212' versionName='2.0'") -or ($probeBadging -match 'application-debuggable')) {
     throw 'Release APK metadata validation failed'
 }
 $probeBadging
