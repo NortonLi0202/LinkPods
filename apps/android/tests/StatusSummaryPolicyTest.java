@@ -73,6 +73,12 @@ public final class StatusSummaryPolicyTest {
         expect(noMediaPerm.level == StatusSummary.Level.ATTENTION, "Missing media access in AUTO_HANDOFF is ATTENTION");
         expect(noMediaPerm.primaryAction == StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS, "Prompts media permission");
 
+        SessionStatus sync = new SessionStatus(TARGET, SessionMode.AUTO_HANDOFF, true, true, "已连接", "Smart Router", "", false, false, true);
+        StatusSummary passive = StatusSummaryPolicy.evaluate(true, true, true, sync,
+                earbud(true, 80, 85, 60, EarbudCommands.MODE_ANC, EarbudCommands.MODE_TRANSPARENCY, EarbudCommands.MODE_ANC),
+                audio(false, false), false);
+        expect(passive.primaryAction == StatusSummary.PrimaryAction.NONE, "Smart Router does not recommend native takeover");
+
         SessionStatus noticeAuto = new SessionStatus(TARGET, SessionMode.AUTO_HANDOFF, true, true, "直连已连接", "当前外放", "当前由本机扬声器播放，未自动抢占");
         StatusSummary noticeSummary = StatusSummaryPolicy.evaluate(
                 true, true, true, noticeAuto, earbud(true, 80, 85, 60, EarbudCommands.MODE_ANC, EarbudCommands.MODE_TRANSPARENCY, EarbudCommands.MODE_ANC),
@@ -103,6 +109,20 @@ public final class StatusSummaryPolicyTest {
                 true, true, true, yieldedAuto, yieldedBuds, audio(true, true), false);
         expect(mismatchedYielded.level == StatusSummary.Level.ATTENTION,
                 "audioYielded with connected A2DP must not report NORMAL");
+
+        SessionStatus yieldedStandby = new SessionStatus(TARGET, SessionMode.AUTO_HANDOFF, true, false,
+                "已让出给其他设备（控制通道待机）", "本机已让出（对端未知）", "", true);
+        StatusSummary standbySummary = StatusSummaryPolicy.evaluate(
+                true, true, true, yieldedStandby, null, audio(false, false), false);
+        expect(standbySummary.level == StatusSummary.Level.NORMAL
+                && standbySummary.headline.contains("已让出")
+                && standbySummary.primaryAction == StatusSummary.PrimaryAction.MANUAL_HANDOFF,
+                "Yielded standby stays NORMAL with MANUAL_HANDOFF even while control channel sleeps");
+        StatusSummary standbyNoPerm = StatusSummaryPolicy.evaluate(
+                true, false, true, yieldedStandby, null, audio(false, false), false);
+        expect(standbyNoPerm.level == StatusSummary.Level.ATTENTION
+                && standbyNoPerm.primaryAction == StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS,
+                "Yielded standby without media access prompts notification access");
 
         SessionStatus controlOnly = new SessionStatus(TARGET, SessionMode.CONTROL_ONLY, true, true, "直连已连接", "关闭");
         StatusSummary controlNoA2dp = StatusSummaryPolicy.evaluate(

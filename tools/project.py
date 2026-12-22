@@ -210,7 +210,7 @@ def java_tool(name):
     return tool
 
 
-def build_app(root, sdk):
+def build_app(root, sdk, local_3d=False):
     """Build unsigned Java/resources only, isolated from the release pipeline."""
     if check(root):
         return 1
@@ -230,13 +230,30 @@ def build_app(root, sdk):
         classes, dex, resources = stage / 'classes', stage / 'dex', stage / 'res'
         for directory in (classes, dex, resources):
             directory.mkdir()
+        res = stage / 'app-res'
+        shutil.copytree(app / 'res', res)
+        values = res / 'values'
+        values.mkdir(exist_ok=True)
+        (values / 'app_only.xml').write_text(
+            '<resources><bool name="linkpods_direct_only">true</bool></resources>', encoding='utf-8')
+        if local_3d:
+            overlay = root / '.local/pod3d/ar-res/raw'
+            for name in ('case.obj', 'earbuds.obj', 'pod_vertex.glsl', 'pod_fragment.glsl'):
+                shutil.copyfile(overlay / name, res / 'raw' / name)
+            (values / 'pod3d_config.xml').write_text(
+                '<resources><item name="pod3d_earbuds_scale" type="dimen" format="float">0.825</item></resources>',
+                encoding='utf-8')
+        excluded = {'RootEnvironment', 'RootBrokerMain', 'RootBrokerOperations', 'RootAssets',
+                    'RootHost', 'StandaloneRootProvider', 'SuRootProvider', 'RootSessionConfig'}
+        sources = [f for f in sorted((app / 'src').rglob('*.java')) if f.stem not in excluded]
+        sources.append(app / 'app-only/RootEnvironment.java')
         jar = stage / 'classes.jar'
         run([java_tool('javac'), '-encoding', 'UTF-8', '--release', '8',
              '-classpath', os.pathsep.join(map(str, (android, library))), '-d', classes,
-             *sorted((app / 'src').rglob('*.java'))], root)
+             *sources], root)
         run([java_tool('jar'), 'cf', jar, '-C', classes, '.'], root)
-        run([tools / 'd8', '--lib', android, '--min-api', '32', '--output', dex, jar, library], root)
-        run([tools / 'aapt2', 'compile', '--dir', app / 'res', '-o', resources], root)
+        run([tools / ('d8.bat' if os.name == 'nt' else 'd8'), '--lib', android, '--min-api', '32', '--output', dex, jar, library], root)
+        run([tools / 'aapt2', 'compile', '--dir', res, '-o', resources], root)
         apk = stage / 'app.apk'
         run([tools / 'aapt2', 'link', '-I', android, '--manifest', app / 'AndroidManifest.xml',
              '-o', apk, *sorted(resources.glob('*.flat'))], root)
@@ -252,7 +269,7 @@ def build_app(root, sdk):
         aligned = stage / 'aligned.apk'
         run([tools / 'zipalign', '4', apk, aligned], root)
         run([tools / 'zipalign', '-c', '4', aligned], root)
-        result = output / 'LinkPods-app-only-unsigned.apk'
+        result = output / ('LinkPods-3D-direct-unsigned.apk' if local_3d else 'LinkPods-app-only-unsigned.apk')
         aligned.replace(result)
     print(f'Unsigned app only (no native bridge or release signing): {result}')
     return 0
@@ -284,7 +301,8 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('status', 'test'):
         commands.add_parser(name)
-    build = commands.add_parser('build-app', help='macOS unsigned app build without native payloads')
+    build = commands.add_parser('build-app', help='unsigned direct-only build without native payloads')
+    build.add_argument('--local-3d', action='store_true', help='use local 3D resources')
     build.add_argument('--sdk', type=Path, default=os.environ.get('ANDROID_HOME') or Path.home() / 'Library/Android/sdk')
     checks=commands.add_parser('check')
     checks.add_argument('--with-local-inputs',action='store_true',help='also require all pinned binary build dependencies')
@@ -302,7 +320,7 @@ def main():
     elif args.command == 'test':
         test(ROOT)
     elif args.command == 'build-app':
-        return build_app(ROOT, args.sdk.expanduser().resolve())
+        return build_app(ROOT, args.sdk.expanduser().resolve(), args.local_3d)
     elif args.command == 'clean':
         plan=clean(ROOT,apply=args.apply)
         print(json.dumps({'mode':'applied' if args.apply else 'preview','bytes':sum(item['bytes'] for item in plan),'targets':plan},ensure_ascii=False,indent=2))

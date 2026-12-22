@@ -38,16 +38,31 @@ public final class StatusSummaryPolicy {
                     StatusSummary.PrimaryAction.START_CONTROL);
         }
         if (!session.channelReady) {
-            if (session.mode == SessionMode.AUTO_HANDOFF && session.fallbackEnabled) {
+            if (session.mode == SessionMode.AUTO_HANDOFF && session.audioYielded
+                    && (audio == null || audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED)) {
                 if (!hasNotificationPermission) {
-                    return new StatusSummary(StatusSummary.Level.ATTENTION, "免 Root 交接需要媒体监听权限",
+                    return new StatusSummary(
+                            StatusSummary.Level.ATTENTION,
+                            "自动交接需要媒体监听权限",
+                            "当前已让出给其他设备；允许通知使用权后，本机播放时才能自动切回。",
+                            StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
+                }
+                return new StatusSummary(
+                        StatusSummary.Level.NORMAL,
+                        "已让出给其他设备",
+                        "耳机正在其他设备使用，本机开始播放时会自动切回，也可以随时手动切到本机。",
+                        StatusSummary.PrimaryAction.MANUAL_HANDOFF);
+            }
+            if (session.mode == SessionMode.AUTO_HANDOFF && session.smartRouter) {
+                if (!hasNotificationPermission) {
+                    return new StatusSummary(StatusSummary.Level.ATTENTION, "Smart Router 需要媒体监听权限",
                             "允许通知使用权后，本机播放与暂停时才能自动切换耳机。", StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
                 }
                 boolean disconnected = audio != null && audio.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED;
                 String route = audio == null ? "声音去向未知" :
                         SamsungAudioPolicy.isTargetOutputConfirmed(audio) ? "声音在本机" :
                         disconnected ? "等待本机播放" : "声音可能在其他设备";
-                return new StatusSummary(StatusSummary.Level.ATTENTION, "兼容模式 · " + route,
+                return new StatusSummary(StatusSummary.Level.ATTENTION, "Smart Router · " + route,
                         "当前暂不可读取电量与降噪；本机播放时会自动连上耳机，暂停后自动交给其他设备。",
                         disconnected ? StatusSummary.PrimaryAction.MANUAL_HANDOFF : StatusSummary.PrimaryAction.MANUAL_YIELD);
             }
@@ -73,6 +88,11 @@ public final class StatusSummaryPolicy {
                         "自动交接需要媒体监听权限",
                         "耳机已连接，可查看电量和切降噪；允许通知使用权后即可随播放自动切换设备。",
                         StatusSummary.PrimaryAction.GRANT_NOTIFICATION_ACCESS);
+            }
+            if (session.smartRouter) {
+                return new StatusSummary(StatusSummary.Level.NORMAL, "Smart Router",
+                        "本机播放时连接耳机，空闲后让出音频。也可以从侧边栏手动切换。",
+                        StatusSummary.PrimaryAction.NONE);
             }
             if (!session.handoffNotice.isEmpty()) {
                 return new StatusSummary(

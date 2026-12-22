@@ -198,8 +198,8 @@ final class LinkPodsUi {
     private TextView devAutoStart;
     private LinearLayout devBridgeCard;
     private PodControls.GlassSwitch devBleSwitch;
-    private TextView devFallbackTitle;
-    private PodControls.GlassSwitch devFallbackSwitch;
+    private TextView devRouterTitle;
+    private PodControls.GlassSwitch devRouterSwitch;
     private PodControls.VolumeSlider devIdleSlider;
     private TextView devIdleValue;
     private TextView devIdleHint;
@@ -943,8 +943,8 @@ final class LinkPodsUi {
             devAutoStart = null;
             devBridgeCard = null;
             devBleSwitch = null;
-            devFallbackTitle = null;
-            devFallbackSwitch = null;
+            devRouterTitle = null;
+            devRouterSwitch = null;
             devIdleSlider = null;
             devIdleValue = null;
             devIdleHint = null;
@@ -1391,29 +1391,20 @@ final class LinkPodsUi {
         body.addView(devBridgeCard, cardMargin());
         addFooterHint(body, "桥接仅使用精确匹配的兼容适配；临时 Root 需要单独确认，且会在应用数据目录写入运行文件。");
 
-        addGroupTitle(body, "实验功能");
-        LinearLayout expCard = createCard();
-        LinearLayout bleRow = listRow(expCard);
-        titled(bleRow, "前台 BLE 广播电量（估算）", "仅在前台且无控制通道电量时参考，约 10% 步进，不解锁控制", t.ink);
-        devBleSwitch = new PodControls.GlassSwitch(activity, t.dark, "前台 BLE 广播电量", v -> {
-            actions.setBleBatteryEnabled(v == 1);
-            if (devBleSwitch != null) devBleSwitch.bind(actions.isBleBatteryEnabled(), true);
-        });
-        bleRow.addView(devBleSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
-
         if (CompanionLink.profileOnly() || Build.VERSION.SDK_INT >= 37) {
-            LinearLayout fbRow = listRow(expCard);
-            String fbDesc = CompanionLink.profileOnly()
-                    ? "控制通道未就绪时，播放尝试连接，暂停后按下方时长自动让出耳机"
-                    : "需系统关联。控制通道不可用时，播放可连接耳机，暂停后自动断开蓝牙音频";
-            devFallbackTitle = titled(fbRow, "免 Root 交接实验", fbDesc, t.ink)[0];
-            devFallbackSwitch = new PodControls.GlassSwitch(activity, t.dark, "免 Root 交接实验", v -> {
+            addGroupTitle(body, "音频交接");
+            LinearLayout routerCard = createCard();
+            LinearLayout fbRow = listRow(routerCard);
+            String fbDesc = (CompanionLink.profileOnly() ? "" : "需系统关联。")
+                    + "开启自动切换设备后，改用蓝牙音频连接代替原生交接。播放时连接，空闲时让出，支持侧边栏手动切换。";
+            devRouterTitle = titled(fbRow, "Smart Router 模式", fbDesc, t.ink)[0];
+            devRouterSwitch = new PodControls.GlassSwitch(activity, t.dark, "Smart Router 模式", v -> {
                 CompanionLink.toggle(activity, target);
-                bindFallback();
+                bindSmartRouter();
             });
-            fbRow.addView(devFallbackSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
+            fbRow.addView(devRouterSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
 
-            addDivider(expCard);
+            addDivider(routerCard);
             LinearLayout delayBox = column();
             delayBox.setPadding(dp(20), dp(12), dp(20), dp(14));
             LinearLayout dHead = horizontal();
@@ -1428,7 +1419,7 @@ final class LinkPodsUi {
             sRow.addView(minL, new LinearLayout.LayoutParams(dp(26), dp(48)));
             devIdleSlider = new PodControls.VolumeSlider(activity, t.dark, v -> {
                 CompanionLink.setIdleReleaseSeconds(activity, v + CompanionLink.MIN_IDLE_RELEASE_SEC);
-                bindFallback();
+                bindSmartRouter();
             });
             sRow.addView(devIdleSlider, new LinearLayout.LayoutParams(0, dp(48), 1f));
             TextView maxL = text(CompanionLink.MAX_IDLE_RELEASE_SEC + "s", 12, t.muted, 400);
@@ -1439,8 +1430,18 @@ final class LinkPodsUi {
             devIdleHint = text("", 12, t.muted, 400);
             devIdleHint.setPadding(dp(2), dp(2), 0, 0);
             delayBox.addView(devIdleHint);
-            expCard.addView(delayBox, new LinearLayout.LayoutParams(-1, -2));
+            routerCard.addView(delayBox, new LinearLayout.LayoutParams(-1, -2));
+            body.addView(routerCard, cardMargin());
         }
+        addGroupTitle(body, "实验功能");
+        LinearLayout expCard = createCard();
+        LinearLayout bleRow = listRow(expCard);
+        titled(bleRow, "前台 BLE 广播电量（估算）", "仅在前台且无控制通道电量时参考，约 10% 步进，不解锁控制", t.ink);
+        devBleSwitch = new PodControls.GlassSwitch(activity, t.dark, "前台 BLE 广播电量", v -> {
+            actions.setBleBatteryEnabled(v == 1);
+            if (devBleSwitch != null) devBleSwitch.bind(actions.isBleBatteryEnabled(), true);
+        });
+        bleRow.addView(devBleSwitch, new LinearLayout.LayoutParams(dp(58), dp(48)));
         body.addView(expCard, cardMargin());
 
         LinearLayout logHead = horizontal();
@@ -1746,7 +1747,7 @@ final class LinkPodsUi {
         renderDeveloperSession(state, status);
         bindKeepLocal();
         bindEarAutoPause();
-        bindFallback();
+        bindSmartRouter();
         updateLocalVolume();
     }
 
@@ -1769,9 +1770,16 @@ final class LinkPodsUi {
         if (heroName != null) heroName.setText(setupNeeded ? "欢迎使用 LinkPods" : name);
 
         boolean knownPro3 = !setupNeeded && isKnownPro3(snapshot, target);
+        boolean activeConnecting = capabilities == null
+                || capabilities.phase == ConnectionPolicy.Phase.DIRECT_CONNECTING
+                || capabilities.phase == ConnectionPolicy.Phase.BRIDGE_PREPARING
+                || capabilities.phase == ConnectionPolicy.Phase.BRIDGE_CONNECTING
+                || capabilities.phase == ConnectionPolicy.Phase.RECONNECTING;
         boolean connecting = sessionStatus != null && sessionStatus.serviceRunning && !sessionStatus.channelReady
+                && activeConnecting
                 && (capabilities == null || !capabilities.compatibilityRequired)
-                && !sessionStatus.fallbackEnabled;
+                && !sessionStatus.smartRouter
+                && !sessionStatus.audioYielded;
         if (podModel != null) {
             podModel.setStatus(!setupNeeded && sessionStatus != null && sessionStatus.channelReady,
                     !setupNeeded && connecting);
@@ -2099,7 +2107,7 @@ final class LinkPodsUi {
         boolean running = sessionStatus != null && sessionStatus.serviceRunning;
         boolean channelReady = sessionStatus != null && sessionStatus.channelReady;
         boolean autoOn = running && sessionStatus.mode == SessionMode.AUTO_HANDOFF;
-        boolean canControl = running && (channelReady || sessionStatus.fallbackEnabled);
+        boolean canControl = running && (channelReady || sessionStatus.smartRouter || sessionStatus.audioYielded);
 
         handoffCard.setAlpha(canControl || !running ? 1f : 0.65f);
         if (autoSwitchToggle != null) {
@@ -2133,12 +2141,12 @@ final class LinkPodsUi {
         }
 
         boolean allowHandoffBtn = autoOn && canControl && owner != HaloViews.AudioBridgeView.OWNER_HERE;
-        boolean allowYieldBtn = autoOn && canControl && owner == HaloViews.AudioBridgeView.OWNER_HERE;
+        boolean allowYieldBtn = autoOn && sessionStatus.smartRouter && canControl && owner == HaloViews.AudioBridgeView.OWNER_HERE;
         setButtonEnabled(btnSwitchHere, allowHandoffBtn);
         setButtonEnabled(btnYieldAway, allowYieldBtn);
 
         if (keepLocalDesc != null) {
-            keepLocalDesc.setText(autoOn ? "不被其他设备抢走声音" : "开启自动切换设备后可用");
+            keepLocalDesc.setText(CompanionLink.enabled(activity, target) ? "Smart Router 模式下不可用" : autoOn ? "不被其他设备抢走声音" : "开启自动切换设备后可用");
         }
         bindKeepLocal();
     }
@@ -2299,22 +2307,24 @@ final class LinkPodsUi {
     private void bindKeepLocal() {
         if (keepLocalSwitch == null) return;
         boolean autoOn = sessionStatus != null && sessionStatus.serviceRunning && sessionStatus.mode == SessionMode.AUTO_HANDOFF;
-        keepLocalSwitch.bind(HandoffService.keepLocalEnabled(activity, target), !target.isEmpty() && autoOn);
+        boolean available = !CompanionLink.enabled(activity, target);
+        keepLocalSwitch.bind(available && HandoffService.keepLocalEnabled(activity, target), available && !target.isEmpty() && autoOn);
     }
 
     private void bindEarAutoPause() {
         if (earbudAutoPauseSwitch != null) {
-            earbudAutoPauseSwitch.bind(HandoffService.earAutoPauseEnabled(activity, target), !target.isEmpty());
+            boolean available = !CompanionLink.enabled(activity, target);
+            earbudAutoPauseSwitch.bind(available && HandoffService.earAutoPauseEnabled(activity, target), available && !target.isEmpty());
         }
     }
 
-    private void bindFallback() {
-        if (devFallbackTitle != null) {
+    private void bindSmartRouter() {
+        if (devRouterTitle != null) {
             String state = target.isEmpty() ? "未选耳机" : CompanionLink.enabled(activity, target) ? "已开启" : "已关闭";
-            devFallbackTitle.setText("免 Root 交接实验 · " + state);
+            devRouterTitle.setText("Smart Router 模式 · " + state);
         }
-        if (devFallbackSwitch != null) {
-            devFallbackSwitch.bind(!target.isEmpty() && CompanionLink.enabled(activity, target), !target.isEmpty());
+        if (devRouterSwitch != null) {
+            devRouterSwitch.bind(!target.isEmpty() && CompanionLink.enabled(activity, target), !target.isEmpty());
         }
         if (devIdleSlider != null && devIdleValue != null && devIdleHint != null) {
             int sec = CompanionLink.idleReleaseSeconds(activity);
@@ -2387,7 +2397,7 @@ final class LinkPodsUi {
     }
 
     private String developerBuildLabel() {
-        long code = 200L;
+        long code = 211L;
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             if (info != null) code = info.getLongVersionCode();

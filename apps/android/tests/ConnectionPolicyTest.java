@@ -42,7 +42,10 @@ public final class ConnectionPolicyTest {
         action(p.ended(direct,TARGET),ConnectionPolicy.Action.RECONNECT);
         action(p.retry(direct,TARGET),ConnectionPolicy.Action.CONNECT_DIRECT);
         action(p.ended(p.generation(),TARGET),ConnectionPolicy.Action.RECONNECT);
-        expect(!p.fallbackUsed(),"working direct never requests root even after reconnect failure");
+        action(p.retry(p.generation(),TARGET),ConnectionPolicy.Action.CONNECT_DIRECT);
+        action(p.ended(p.generation(),TARGET),ConnectionPolicy.Action.NONE);
+        expect(!p.fallbackUsed() && p.snapshot(TARGET).phase==ConnectionPolicy.Phase.FAILED,
+            "working direct stops after bounded retries without requesting root");
 
         p=new ConnectionPolicy();p.start(TARGET,false);
         action(p.ended(p.generation(),TARGET),ConnectionPolicy.Action.NONE);
@@ -141,6 +144,15 @@ public final class ConnectionPolicyTest {
         expect(p.snapshot(TARGET).phase==ConnectionPolicy.Phase.FAILED
                 && p.snapshot(TARGET).description.contains("系统自带耳机服务占用了控制通道"),
             "repeated handshake silence surfaces OEM channel contention hint without requesting Root");
+        p=new ConnectionPolicy();
+        action(p.start(TARGET,false),ConnectionPolicy.Action.CONNECT_DIRECT);
+        long standbyGen=p.generation();
+        p.ready(standbyGen,TARGET);
+        action(p.standbyYielded(standbyGen,TARGET),ConnectionPolicy.Action.NONE);
+        expect(!p.isActive() && p.snapshot(TARGET).phase==ConnectionPolicy.Phase.IDLE,"yielded standby pauses reconnects cleanly");
+        action(p.ended(standbyGen,TARGET),ConnectionPolicy.Action.NONE);
+        action(p.start(TARGET,false),ConnectionPolicy.Action.CONNECT_DIRECT);
+        expect(p.snapshot(TARGET).phase==ConnectionPolicy.Phase.DIRECT_CONNECTING,"standby session can wake cleanly");
         System.out.println("PASS: direct-first, bounded bridge fallback, reconnect, failures and stale completion");
     }
 }

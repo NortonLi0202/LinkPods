@@ -8,6 +8,13 @@
     "profile": "native/bluetooth/profile.json",
     "status": "historical_device_trial_not_stable"
   }, {
+    "id": "sm-x810-bt-29e946a5",
+    "sha256": "0618d2e8d60da2082054741280c137aba8274cc140d6609a14d3eb6e21b751e6",
+    "build_id": "29e946a50624e07ad37fff9b8498194d",
+    "module_path": "/apex/com.android.bt/lib64/libbluetooth_jni.so",
+    "profile": "native/bluetooth/profile-x810zcs6ezk1.json",
+    "status": "device_trial_verified_not_stable"
+  }, {
     "id": "sm-x810-bt-prologue",
     "match": "prologue",
     "module_path": "/apex/com.android.bt/lib64/libbluetooth_jni.so",

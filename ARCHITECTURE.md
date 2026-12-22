@@ -2,6 +2,8 @@
 
 本文说明 LinkPods 当前源码的模块职责、依赖边界与核心数据流。可见行为与验收边界见 [SPEC.md](SPEC.md)，领域术语见 [GLOSSARY.md](GLOSSARY.md)，维护约束见 [AGENTS.md](AGENTS.md)，架构决策记录见 `docs/adr/`。
 
+在 `AUTO_HANDOFF` 下，`CompanionLink` 保存按耳机启用的 Smart Router 偏好。`HandoffService` 将播放及侧边栏动作交给蓝牙音频连接策略，`RootlessPolicy` 管理冷却和空闲释放资格。AACP 就绪不会切换策略。模式切换会取消排队操作并使旧路由报文失效。原生交接让出后控制通道断开时进入待机，待播放、手动切回或通话唤醒。
+
 ## 1. 模块与目录边界
 
 | 路径 | 职责与边界 |

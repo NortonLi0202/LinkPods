@@ -72,7 +72,7 @@ public final class WidgetStatePolicyTest {
                 SamsungAudioSnapshot.RouteState.UNKNOWN, "", 100L);
         WidgetStatePolicy.WidgetState fallbackDisconnected = WidgetStatePolicy.evaluate(
                 fallback, null, disconnected, false, "");
-        expect("免 Root 交接".equals(fallbackDisconnected.badge), "fallback badge");
+        expect("Smart Router".equals(fallbackDisconnected.badge), "fallback badge");
         expect(fallbackDisconnected.detail.contains("切到本机"), "fallback disconnected hint");
 
         SamsungAudioSnapshot connected = new SamsungAudioSnapshot(

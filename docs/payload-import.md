@@ -46,9 +46,9 @@ sha256sum <compatibility/adapters.json 中目标适配器的 module_path>
 "target": {
   "model": "SM-X810",
   "android_sdk": 36,
-  "firmware": "X810ZCS6EZH3",
-  "kernel": "5.15.189-android13-8-3251856-abX810ZCS6EZH3",
-  "bluetooth_sha256": "4dc06d067a9a237f3a882ba3a6daabe469a8c0deb06731579d254c37a10cefa8"
+  "firmware": "X810ZCS6EZK1",
+  "kernel": "5.15.189-android13-8-3251856-abX810ZCS6EZK1",
+  "bluetooth_sha256": "0618d2e8d60da2082054741280c137aba8274cc140d6609a14d3eb6e21b751e6"
 }
 ```
 
@@ -76,7 +76,7 @@ sha256sum <compatibility/adapters.json 中目标适配器的 module_path>
 2. 在 `compatibility/payloads.json` 增加或替换条目：
    ```json
    {
-     "id": "sm-x810-x810zcs6ezh3-dfroot",
+     "id": "sm-x810-x810zcs6ezk1-dfroot",
      "status": "unverified",
      "target": { "...": "五项精确身份" },
      "artifacts": {
