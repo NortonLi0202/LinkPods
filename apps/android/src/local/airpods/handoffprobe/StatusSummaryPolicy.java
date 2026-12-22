@@ -89,7 +89,7 @@ public final class StatusSummaryPolicy {
             }
             if (session.smartRouter) {
                 return new StatusSummary(StatusSummary.Level.NORMAL, "Smart Router · " + session.audioSource.label,
-                        "本机播放时连接耳机，空闲后让出音频。也可以从侧边栏手动切换。",
+                        session.handoffNotice.isEmpty() ? "本机播放时连接耳机，空闲后让出音频。也可以从侧边栏手动切换。" : session.handoffNotice,
                         session.canRequestManualRoute ? StatusSummary.PrimaryAction.MANUAL_HANDOFF : StatusSummary.PrimaryAction.NONE);
             }
             if (!session.handoffNotice.isEmpty()) {

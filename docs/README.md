@@ -23,7 +23,7 @@
 
 ## 版本发布与问题台账
 
-- [v2.0 / build212 开发记录](../CHANGELOG.md) — Smart Router 与原生交接修复，待真机验收
+- [v2.0 / build213 开发记录](../CHANGELOG.md) — Smart Router 与原生交接修复，待真机验收
 - [v2.1 历史开发说明](release/v2.1.md) — 本地 3D 构建、Root 适配与实验功能
 - [v2.0 版本说明](release/v2.0.md) — 当前正式发布版本（v2.0 / build200）说明与验收边界
 - [v1.3 开发归档](release/v1.3.md) — 未单独发布，已合并入 v2.0

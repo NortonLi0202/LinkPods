@@ -4,7 +4,7 @@
 
 **LinkPods** 是面向 Android 的 AirPods 伴侣应用，重点适配三星 Galaxy 与 One UI。它通过 AACP 控制耳机，并可根据播放状态尝试与其他设备交接音频。
 
-> **当前状态**：当前开发包为 **v2.0 / build212（`lp.pods`，未发布）**，基于 build200，保留 EZK1 精确适配与让出后重连修复。原版见 [v2.0 版本说明](docs/release/v2.0.md) 与 [GitHub Release](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0)。Git 仅收录源码及必要构建资源，不收录旧实验历史、APK、私钥或设备日志。独立控制会话（`CONTROL_ONLY`）、路由副作用隔离、双向智能路由与多设备对端切换、Halo 界面与 3D 展示、三星 OHO+ 快捷方式/小组件、入耳检测与前台 BLE 电量补充等均已完成源码实现与主机测试；耳机实际听感、多设备长稳、通话恢复及逐型号/逐固件真机验收（以 `SM-X810` 为首轮基线）仍有未闭环项，详见 [已知问题与验收矩阵](docs/issues/README.md)。
+> **当前状态**：当前开发包为 **v2.0 / build213（`lp.pods`，未发布）**，基于 build200，保留 EZK1 精确适配与让出后重连修复。完整版可在「开发者选项 → 兼容桥接」打开「模拟无 Root」，再重新连接耳机。原版见 [v2.0 版本说明](docs/release/v2.0.md) 与 [GitHub Release](https://github.com/NortonLi0202/LinkPods/releases/tag/v2.0)。Git 仅收录源码及必要构建资源，不收录旧实验历史、APK、私钥或设备日志。独立控制会话（`CONTROL_ONLY`）、路由副作用隔离、双向智能路由与多设备对端切换、Halo 界面与 3D 展示、三星 OHO+ 快捷方式/小组件、入耳检测与前台 BLE 电量补充等均已完成源码实现与主机测试；耳机实际听感、多设备长稳、通话恢复及逐型号/逐固件真机验收（以 `SM-X810` 为首轮基线）仍有未闭环项，详见 [已知问题与验收矩阵](docs/issues/README.md)。
 
 ## 第一次使用
 
