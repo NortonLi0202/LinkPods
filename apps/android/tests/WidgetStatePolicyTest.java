@@ -73,6 +73,8 @@ public final class WidgetStatePolicyTest {
         WidgetStatePolicy.WidgetState fallbackDisconnected = WidgetStatePolicy.evaluate(
                 fallback, null, disconnected, false, "");
         expect("Smart Router".equals(fallbackDisconnected.badge), "fallback badge");
+        expect(WidgetStatePolicy.evaluate(fallback, null, disconnected, true, "").keepLocalActive,
+                "Smart Router pin remains visible without AACP");
         expect(fallbackDisconnected.detail.contains("切到本机"), "fallback disconnected hint");
 
         SamsungAudioSnapshot connected = new SamsungAudioSnapshot(

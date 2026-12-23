@@ -11,7 +11,8 @@ PACKAGE = 'local/airpods/handoffprobe/'
 STUBS = {
     PACKAGE + 'CompanionLink.java': '''package local.airpods.handoffprobe;
 class CompanionLink {
- static boolean profileOnly(){return true;}
+ static boolean profileOnlyValue=true;
+ static boolean profileOnly(){return profileOnlyValue;}
  static boolean optIn; static boolean enabled(android.content.Context c,String mac){return optIn;}
  static long idleDelayMs=5000L; static long idleReleaseDelayMs(android.content.Context c){return idleDelayMs;}
  static String submit(android.content.Context c,android.bluetooth.BluetoothDevice d,boolean connect){return "disabled";}
@@ -1012,6 +1013,16 @@ public class HandoffLifecycleTest {
    case "simulate-rootless":simulateRootless();break;
    case "smart-source":smartSource();break;
    case "smart-ready":smartRouterReady();break;
+   case "smart-pin":smartPin();break;
+   case "smart-pause":smartPause();break;
+   case "pin-no-confirm":case "pin-call-during":case "pin-device-wide":
+   case "pin-cycle":case "pin-unlock":case "pin-local":case "pin-idle":case "pin-call":case "pin-stop":
+    pinRetry(args[0]);break;
+   case "pin-short-notification":pinShortNotification();break;
+   case "pin-manual-early-play":pinManualEarlyPlay();break;
+   case "pin-idle-reset-and-repeat":pinIdleResetAndRepeat();break;
+   case "pin-connecting-pause-and-delayed-route":pinConnectingPauseAndDelayedRoute();break;
+   case "pin-buffering-call-and-restore-reset":pinBufferingCallAndRestoreReset();break;
    case "smart-sync":smartSync();break;
    case "rootless-loop":rootlessLoop();break;
    case "target-output-gate":speakerRouteSkipsHandoffAndManualTakeWorks();break;
@@ -1062,7 +1073,7 @@ public class HandoffLifecycleTest {
   f.probe.flush();
   f.probe.holdWrites=false;
   expect(HandoffService.sessionStatus(TARGET).smartRouter,"changed on live service");
-  HandoffService.setKeepLocal(f.service,TARGET,true);
+  expect(!HandoffService.keepLocalEnabled(f.service,TARGET),"Smart Router defaults to unlocked");
   f.service.onStartCommand(f.start,0,2);
   f.audioSource(f.probe,2);
   f.audioSource(f.probe,3);
@@ -1199,6 +1210,503 @@ public class HandoffLifecycleTest {
   f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
   expect(HandoffService.sessionStatus(TARGET).audioSource==SessionStatus.AudioSource.UNKNOWN,"disconnect clears stale local source");
   expect(f.connects==0 && f.disconnects==0 && f.claims()==0,"no profile cycling or automatic claim");
+  f.service.onDestroy();
+ }
+ static void pinRetry(String scenario)throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  set(f.service,"selfMac","");
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,"",""));
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(hosts(2,3,4));
+  f.probe.packets.clear();
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=69;
+  playback(player,2);
+  SystemClock.now+=222;
+  f.audioSource(f.probe,3);
+  f.handler.advanceBy(3599);
+  expect(player.played==0 && f.probe.packets.isEmpty(),"wait past AudioFlinger standby before resuming");
+  SystemClock.now+=3378;
+  f.handler.advanceBy(1);
+  expect(player.played==1 && f.probe.packets.size()==1,"initial resume and switch");
+  f.audioSource(f.probe,0,0);
+  playback(player,3);
+  f.handler.advanceBy(3900);
+  expect(f.probe.packets.size()==1 && f.disconnects==0,"idle gap is not proof of continued takeover");
+  if(scenario.equals("pin-unlock"))HandoffService.setKeepLocal(f.service,TARGET,false);
+  if(scenario.equals("pin-local"))f.audioSource(f.probe,2);
+  if(scenario.equals("pin-call"))f.listener.onAudioModeChanged(AudioManager.MODE_IN_CALL);
+  if(scenario.equals("pin-stop"))playback(player,2);
+  if(!scenario.equals("pin-idle"))f.audioSource(f.probe,3);
+  if(scenario.equals("pin-device-wide")){
+   CompanionLink.profileOnlyValue=false;
+   f.handler.advanceBy(15000);
+   expect(f.disconnects==0 && f.connects==0,"no device-wide cycle");
+  }else if(scenario.equals("pin-idle")){
+   // Persistent sourceType==0 while playing (AVDTP REMOTE_SUSPEND silent stall) recovers via one A2DP cycle
+   // without sending pointless extra ManualRoute retries.
+   f.handler.advanceBy(3199);
+   expect(f.disconnects==0 && f.probe.packets.size()==1,"wait full idle window before silent-stall recovery");
+   f.handler.advanceBy(1);
+   expect(f.disconnects==1 && f.connects==0 && f.probe.packets.size()==1,"silent stall triggers one A2DP disconnect");
+   f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+   f.handler.advanceBy(2000);
+   expect(f.connects==1 && f.disconnects==1,"silent stall completes reconnect");
+  }else if(scenario.equals("pin-no-confirm") || scenario.equals("pin-call-during")){
+   f.handler.advanceBy(4200);
+   expect(f.disconnects==1,"disconnect request");
+   if(scenario.equals("pin-call-during")){
+    f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+    f.listener.onAudioModeChanged(AudioManager.MODE_IN_CALL);
+   }
+   f.handler.advanceBy(15000);
+   expect(f.connects==0 && f.disconnects==1 && player.played==1,"no reconnect after call or missing confirmation");
+  }else if(!scenario.equals("pin-cycle")){
+   f.handler.advanceBy(15000);
+   expect(f.disconnects==0 && f.probe.packets.size()==1,"cancelled: "+scenario);
+  }else{
+   f.handler.advanceBy(4199);
+   expect(f.disconnects==0 && f.probe.packets.size()==3,"exactly two retries");
+   for(byte[] pkt:f.probe.packets)expect(Arrays.equals(pkt,RoutingPackets.hijack(PEER,"ManualRoute")),"only current source");
+   f.handler.advanceBy(1);
+   expect(f.disconnects==1 && f.connects==0,"one media disconnect");
+   f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTING);
+   playback(player,2);
+   f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+   f.handler.advanceBy(1999);
+   expect(f.connects==0,"wait after actual disconnect");
+   f.handler.advanceBy(1);
+   expect(f.connects==1,"one reconnect");
+   f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTING);
+   f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+   f.handler.advanceBy(600);
+   expect(player.played==2,"restore interrupted session on target only");
+   playback(player,3);
+   f.audioSource(f.probe,3);
+   f.handler.advanceBy(60000);
+   expect(f.connects==1 && f.disconnects==1 && f.probe.packets.size()==3,"bounded recovery");
+  }
+  f.service.onDestroy();
+ }
+ static void pinShortNotification()throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  set(f.service,"selfMac","");
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,"",""));
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(hosts(2,3,4));
+  f.probe.packets.clear();
+  // Case 1: Short iPhone notification ends (P -> 0) before the 3.6s standby timer fires.
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=70;
+  playback(player,2);
+  SystemClock.now+=180;
+  f.audioSource(f.probe,3);
+  SystemClock.now+=650;
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=2770;
+  f.handler.advanceBy(3600);
+  expect(player.played==1,"short notification ending before standby timer still resumes tablet");
+  expect(f.probe.packets.isEmpty(),"no redundant ManualRoute when notification already ended");
+  // Local source confirms after resume -> PinnedRecovery cancels cleanly without A2DP cycling.
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.handler.advanceBy(15000);
+  expect(f.disconnects==0,"confirmed local source after short notification skips A2DP cycle");
+  // Case 2: Ultra-short notification finishes before PLAYER state=2 arrives, then stalls at type=0.
+  SystemClock.now+=10000;
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=60;
+  f.audioSource(f.probe,3);
+  SystemClock.now+=120;
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=30;
+  playback(player,2);
+  SystemClock.now+=3600;
+  f.handler.advanceBy(3600);
+  expect(player.played==2,"ultra-short notification finishing before pause still resumes tablet");
+  playback(player,3);
+  f.handler.advanceBy(7100);
+  expect(f.disconnects==1 && f.probe.packets.isEmpty(),"stalled silent recovery after short notification cycles A2DP once");
+  f.service.onDestroy();
+ }
+ static void pinManualEarlyPlay()throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  set(f.service,"selfMac","");
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,"",""));
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(hosts(2,3,4));
+  f.probe.packets.clear();
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=70;
+  playback(player,2);
+  SystemClock.now+=180;
+  f.audioSource(f.probe,3);
+  // User manually taps Play at +1s (inside 3s REMOTE_SUSPEND window).
+  SystemClock.now+=820;
+  f.handler.advanceBy(1000);
+  playback(player,3);
+  expect(player.played==0,"manual early play cancels automatic resume without double play");
+  expect(f.probe.packets.size()==1 && Arrays.equals(f.probe.packets.get(0),RoutingPackets.hijack(PEER,"ManualRoute")),
+   "manual early play still reclaims active remote source");
+  // AirPods kicks iPhone off -> AUDIO_SOURCE stays type=0 due to REMOTE_SUSPEND.
+  f.audioSource(f.probe,0,0);
+  f.handler.advanceBy(7099);
+  expect(f.disconnects==0,"wait idle window before cycling A2DP after early manual play");
+  f.handler.advanceBy(1);
+  expect(f.disconnects==1,"early manual play REMOTE_SUSPEND deadlock recovers via A2DP cycle");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTING);
+  playback(player,2);
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  f.handler.advanceBy(2000);
+  expect(f.connects==1,"reconnect submitted after disconnect");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  f.handler.advanceBy(500);
+  expect(player.played==1,"restores player paused by A2DP recovery cycle");
+  f.service.onDestroy();
+ }
+ static void pinIdleResetAndRepeat()throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  set(f.service,"selfMac","");
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,"",""));
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(hosts(2,3,4));
+  f.probe.packets.clear();
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=70;
+  playback(player,2);
+  SystemClock.now+=180;
+  f.audioSource(f.probe,3);
+  SystemClock.now+=3420;
+  f.handler.advanceBy(3600);
+  expect(player.played==1 && f.probe.packets.size()==1,"initial resume and switch");
+  playback(player,3);
+  // 5 idle checks (2600 + 4*750 = 5600ms), then peer returns -> pin-retry-1 must reset idleChecks.
+  f.audioSource(f.probe,0,0);
+  f.handler.advanceBy(5600);
+  expect(f.disconnects==0 && f.probe.packets.size()==1,"five idle checks stay in VERIFY");
+  f.audioSource(f.probe,3);
+  f.handler.advanceBy(750);
+  expect(f.probe.packets.size()==2 && f.disconnects==0,"pin-retry-1 sent after peer returns");
+  // Now 5 more idle checks (2000 + 4*750 = 5000ms) must NOT trigger premature silent-stall disconnect.
+  f.audioSource(f.probe,0,0);
+  f.handler.advanceBy(5000);
+  expect(f.disconnects==0,"idleChecks reset after pin-retry-1 avoids premature disconnect");
+  // Local source confirms -> cancels PinnedRecovery and resets localRetryUsed for future takeovers.
+  f.audioSource(f.probe,2);
+  f.handler.advanceBy(15000);
+  expect(f.disconnects==0 && f.probe.packets.size()==2,"local confirmation cancels recovery");
+  // With known local/peer identity, another remote takeover during the same continuous playback
+  // session (without pausing) must be able to reclaim again because localRetryUsed was reset.
+  set(f.service,"selfMac",SELF);
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,SELF,PEER));
+  set(f.service,"peerMac",PEER);
+  ((Set<String>)get(f.service,"peers")).add(PEER);
+  f.probe.packets.clear();
+  f.audioSource(f.probe,3);
+  expect(f.probe.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.hijack(PEER,"ManualRoute"))),
+   "localRetryUsed reset allows subsequent reclaim during same playback session");
+  f.audioSource(f.probe,2);
+  f.probe.packets.clear();
+  f.audioSource(f.probe,3);
+  expect(f.probe.packets.stream().anyMatch(p->Arrays.equals(p,RoutingPackets.hijack(PEER,"ManualRoute"))),
+   "repeated local confirmation keeps resetting localRetryUsed");
+  f.service.onDestroy();
+ }
+ static void pinConnectingPauseAndDelayedRoute()throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  set(f.service,"selfMac","");
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,"",""));
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(hosts(2,3,4));
+  f.probe.packets.clear();
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=70;
+  playback(player,2);
+  SystemClock.now+=180;
+  f.audioSource(f.probe,3);
+  SystemClock.now+=3420;
+  f.handler.advanceBy(3600);
+  playback(player,3);
+  // Persistent remote source exhausts 2 retries and disconnects A2DP (2600 + 2000 + 2000 = 6600ms).
+  f.handler.advanceBy(6600);
+  expect(f.disconnects==1,"disconnect initiated");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  f.handler.advanceBy(2000);
+  expect(f.connects==1,"reconnect submitted");
+  // Late pause arrives during CONNECTING: must mark pausedByDisconnect instead of cancelling.
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTING);
+  playback(player,2);
+  // Output route is not yet switched back to AirPods when CONNECTED arrives.
+  AudioManager audio=(AudioManager)get(f.service,"audio");
+  audio.attributesDevices=Collections.emptyList();
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  f.handler.advanceBy(1500);
+  expect(player.played==1,"RESTORE waits while output route is not yet confirmed");
+  // Target output stabilizes before retry budget expires -> restores paused player.
+  enableTargetOutputRoute(f.service);
+  f.handler.advanceBy(500);
+  expect(player.played==2,"RESTORE resumes player paused during CONNECTING once target output confirms");
+  f.service.onDestroy();
+ }
+ static void pinBufferingCallAndRestoreReset()throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  set(f.service,"selfMac","");
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,"",""));
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(hosts(2,3,4));
+  f.probe.packets.clear();
+  // 1) Manual early play going through STATE_BUFFERING (6) -> STATE_PLAYING (3) must NOT
+  // cancel pinnedPausedPlayer/pinnedSwitchRemote and must still reclaim + start PinnedRecovery.
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=70;
+  playback(player,2);
+  SystemClock.now+=180;
+  f.audioSource(f.probe,3);
+  SystemClock.now+=700;
+  f.handler.advanceBy(880);
+  playback(player,PlaybackState.STATE_BUFFERING);
+  SystemClock.now+=120;
+  f.handler.advanceBy(120);
+  playback(player,3);
+  expect(player.played==0,"manual early play through BUFFERING does not double-play");
+  expect(f.probe.packets.size()==1 && Arrays.equals(f.probe.packets.get(0),RoutingPackets.hijack(PEER,"ManualRoute")),
+   "manual early play through BUFFERING still reclaims active remote source");
+  // Persistent sourceType==0 recovers via A2DP cycle even when player does NOT pause during cycling,
+  // and confirming localSource during RESTORE must reset localRetryUsed under simulate-rootless.
+  f.audioSource(f.probe,0,0);
+  f.handler.advanceBy(7100);
+  expect(f.disconnects==1,"silent stall after buffering early play cycles A2DP once");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  f.handler.advanceBy(2000);
+  expect(f.connects==1,"reconnect submitted");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  // Local source confirms while PinnedRecovery is in RESTORE (player never paused).
+  f.audioSource(f.probe,2);
+  expect(Boolean.FALSE.equals(get(f.service,"localRetryUsed")),
+   "local source confirmation during RESTORE resets localRetryUsed even when selfMac is empty");
+  f.handler.advanceBy(500);
+  // 2) Remote call (type=1) arriving after P(type=2) BEFORE PLAYER state=2 must clear the
+  // latched switch even if the call ends before 3.6s.
+  f.probe.packets.clear();
+  SystemClock.now+=10000;
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=80;
+  f.audioSource(f.probe,3,2);
+  SystemClock.now+=50;
+  f.audioSource(f.probe,3,1);
+  SystemClock.now+=40;
+  playback(player,2);
+  SystemClock.now+=1000;
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=2600;
+  f.handler.advanceBy(3600);
+  expect(player.played==0,"remote call before pause must cancel latched switch even if call ends before 3.6s");
+  // 3) Returning to local source (0 -> T) without pausing must clear latched switch so a
+  // subsequent manual pause within 350ms does not falsely auto-resume.
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=80;
+  f.audioSource(f.probe,3,2);
+  SystemClock.now+=80;
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=60;
+  f.audioSource(f.probe,2,2);
+  SystemClock.now+=60;
+  playback(player,2);
+  SystemClock.now+=3600;
+  f.handler.advanceBy(3600);
+  expect(player.played==0,"returning to local source before pause clears latched switch and blocks false resume");
+  // 4) Scheduler jitter past 4500ms (up to 5000ms) still resumes a valid switch.
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=70;
+  playback(player,2);
+  SystemClock.now+=180;
+  f.audioSource(f.probe,3);
+  SystemClock.now+=4600;
+  f.handler.advanceBy(3600);
+  expect(player.played==1,"moderate scheduler jitter past 4.5s still resumes valid switch");
+  f.service.onDestroy();
+ }
+ static void smartPause()throws Exception{
+  HandoffFixture f=new HandoffFixture("");
+  enableTargetOutputRoute(f.service);
+  CompanionLink.optIn=true;
+  HandoffService.onSmartRouterChanged(TARGET,true);
+  set(f.service,"selfMac","");
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,"",""));
+  MediaController player=new MediaController(2), other=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.active.add(other);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  f.probe.listener.packet(new byte[]{4,0,4,0,6,0,1,1});
+  f.probe.listener.packet(hosts(2,3,4));
+  f.probe.packets.clear();
+  SystemClock.now+=10000;
+  playback(player,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=72;
+  playback(player,2);
+  SystemClock.now+=274;
+  f.audioSource(f.probe,3);
+  f.handler.advanceBy(3599);
+  expect(player.played==0,"do not resume before standby delay");
+  SystemClock.now+=3326;
+  f.handler.advanceBy(1);
+  expect(player.played==1 && other.played==0 && f.disconnects==0,"rootless source change resumes only paused player");
+  expect(f.probe.packets.size()==1 && Arrays.equals(f.probe.packets.get(0),RoutingPackets.hijack(PEER,"ManualRoute")),
+    "after stale wear baseline request only the observed new source");
+  expect("".equals(get(f.service,"peerMac")) && "".equals(get(f.service,"selfMac")),"no guessed identity saved");
+  f.probe.packets.clear();
+  for(String scenario:new String[]{"cooldown","pause-only","same","late","late-switch","remote-call","call","ear","speaker","unlock","removed"}){
+   if(!scenario.equals("cooldown"))SystemClock.now+=6000;
+   playback(player,3);
+   f.audioSource(f.probe,2);
+   f.audioSource(f.probe,0,0);
+   SystemClock.now+=scenario.equals("late")?1000:30;
+   playback(player,2);
+   if(scenario.equals("late-switch")){
+    SystemClock.now+=1500;
+    f.audioSource(f.probe,3);
+   }else if(scenario.equals("remote-call")){
+    f.audioSource(f.probe,3,1);
+   }else if(!scenario.equals("pause-only")){
+    f.audioSource(f.probe,scenario.equals("same")?2:3);
+   }
+   AudioManager audio=(AudioManager)get(f.service,"audio");
+   if(scenario.equals("call"))audio.mode=AudioManager.MODE_IN_CALL;
+   if(scenario.equals("ear"))f.probe.listener.packet(new byte[]{4,0,4,0,6,0,1,1});
+   if(scenario.equals("speaker"))audio.attributesDevices=Collections.singletonList(new AudioDeviceInfo(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,"","Speaker"));
+   if(scenario.equals("unlock"))HandoffService.setKeepLocal(f.service,TARGET,false);
+   if(scenario.equals("removed")){f.manager.active.remove(player);f.manager.lastListener.onActiveSessionsChanged(f.manager.active);}
+   f.handler.advanceBy(3700);
+   expect(player.played==1 && other.played==0,"no accidental resume: "+scenario);
+   audio.mode=AudioManager.MODE_NORMAL;
+   if(scenario.equals("ear"))f.probe.listener.packet(new byte[]{4,0,4,0,6,0,0,0});
+   if(scenario.equals("speaker"))enableTargetOutputRoute(f.service);
+   if(scenario.equals("unlock"))HandoffService.setKeepLocal(f.service,TARGET,true);
+  }
+  expect(f.probe.packets.isEmpty(),"no route for unrelated pauses");
+  f.probe.listener.packet(hosts(2,4));
+  SystemClock.now+=6000;
+  playback(other,3);
+  f.audioSource(f.probe,2);
+  f.audioSource(f.probe,0,0);
+  playback(other,2);
+  f.audioSource(f.probe,3);
+  f.handler.advanceBy(3600);
+  expect(f.probe.packets.isEmpty() && other.played==1,"never address an unlisted source");
+  f.probe.listener.packet(hosts(2,3));
+  set(f.service,"selfMac",SELF);
+  set(f.service,"deviceConfig",DeviceConfig.create(TARGET,SELF,PEER));
+  SystemClock.now+=6000;
+  playback(other,3);
+  f.audioSource(f.probe,2);
+  playback(other,2);
+  SystemClock.now+=20;
+  f.audioSource(f.probe,0,0);
+  SystemClock.now+=230;
+  f.audioSource(f.probe,3);
+  f.handler.advanceBy(3600);
+  expect(other.played==2 && player.played==1,"known peer and pause before idle report");
+  f.service.onDestroy();
+ }
+ static void smartPin()throws Exception{
+  CompanionLink.optIn=true;
+  HandoffFixture f=new HandoffFixture();
+  MediaController player=new MediaController(2);
+  f.manager.active.add(player);
+  f.manager.lastListener.onActiveSessionsChanged(f.manager.active);
+  playback(player,3);
+  f.handler.advanceBy(200);
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  enableTargetOutputRoute(f.service);
+  playback(player,2);
+  f.handler.advanceBy(1000);
+  expect(HandoffService.executeShortcutAction(ShortcutActionPolicy.Action.TOGGLE_KEEP_LOCAL).accepted,"pin shortcut");
+  f.handler.advanceBy(6000);
+  expect(f.disconnects==0 && HandoffService.keepLocalEnabled(f.service,TARGET),"pin cancels scheduled release without AACP");
+  f.probe.listener.ready();
+  playback(player,3);
+  f.handler.advanceBy(200);
+  f.probe.packets.clear();
+  f.audioSource(f.probe,3);
+  f.audioSource(f.probe,3);
+  f.handler.advanceBy(2500);
+  int requests=0;
+  for(byte[] packet:f.probe.packets) if(Arrays.equals(packet,RoutingPackets.hijack(PEER,"ManualRoute")))requests++;
+  expect(requests==1 && f.disconnects==0,"one pinned request without profile cycling");
+  playback(player,2);
+  f.handler.advanceBy(6000);
+  expect(f.disconnects==0,"new idle period also protected");
+  HandoffService.setKeepLocalFromNotification(TARGET,false);
+  f.handler.advanceBy(5100);
+  expect(f.disconnects==1,"unlock restarts idle delay");
+  f.a2dpStateChanged(BluetoothProfile.STATE_DISCONNECTED);
+  HandoffService.setKeepLocal(f.service,TARGET,true);
+  expect(f.connects==2,"pin requests reconnect");
+  f.a2dpStateChanged(BluetoothProfile.STATE_CONNECTED);
+  expect(HandoffService.manualYield(TARGET) && !HandoffService.keepLocalEnabled(f.service,TARGET),"manual yield unlocks");
   f.service.onDestroy();
  }
  static void smartRouterReady()throws Exception{
@@ -2376,9 +2884,31 @@ class HandoffLifecycleTests(unittest.TestCase):
         self.run_scenario('smart-recovery')
         self.run_scenario('smart-cooldown')
 
+    def test_pinned_retry(self):
+        self.run_scenario('pin-cycle')
+        self.run_scenario('pin-no-confirm')
+        self.run_scenario('pin-call-during')
+        self.run_scenario('pin-device-wide')
+        self.run_scenario('pin-unlock')
+        self.run_scenario('pin-local')
+        self.run_scenario('pin-idle')
+        self.run_scenario('pin-call')
+        self.run_scenario('pin-stop')
+
+    def test_pinned_recovery_edge_cases(self):
+        self.run_scenario('pin-short-notification')
+        self.run_scenario('pin-manual-early-play')
+        self.run_scenario('pin-idle-reset-and-repeat')
+        self.run_scenario('pin-connecting-pause-and-delayed-route')
+        self.run_scenario('pin-buffering-call-and-restore-reset')
+
+    def test_smart_pinned_pause(self):
+        self.run_scenario('smart-pause')
+
     def test_smart_router(self):
         self.run_scenario('smart-sync')
         self.run_scenario('smart-ready')
+        self.run_scenario('smart-pin')
         self.run_scenario('smart-source')
 
     def test_rootless_service_loop(self):

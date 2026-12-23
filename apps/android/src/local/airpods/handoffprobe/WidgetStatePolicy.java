@@ -79,7 +79,7 @@ public final class WidgetStatePolicy {
 
         String detail = formatDetail(session, earbud, audio, listeningReady, routingEnabled);
         String cycleLabel = formatCycleLabel(earbud, listeningReady, currentMode);
-        boolean keepLocalActive = routingEnabled && !session.smartRouter && listeningReady && keepLocal;
+        boolean keepLocalActive = routingEnabled && (session.smartRouter || listeningReady) && keepLocal;
         String keepLocalLabel = keepLocalActive ? "保持本机 ✓" : "保持本机";
 
         return new WidgetState(

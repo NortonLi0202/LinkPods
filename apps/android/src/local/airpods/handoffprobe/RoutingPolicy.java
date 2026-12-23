@@ -29,6 +29,16 @@ final class RoutingPolicy {
         if (!active || previous) return Action.NONE;
         return allowTake ? Action.TAKE : Action.PAUSE;
     }
+    boolean isPlaying(String player) { return Boolean.TRUE.equals(playing.get(player)); }
+    String solePlayingPlayer() {
+        String result = null;
+        for (Map.Entry<String, Boolean> entry : playing.entrySet()) {
+            if (!Boolean.TRUE.equals(entry.getValue())) continue;
+            if (result != null) return null;
+            result = entry.getKey();
+        }
+        return result;
+    }
     boolean hasPlayback() { return playing.containsValue(Boolean.TRUE); }
     boolean isPending() { return !pending.isEmpty(); }
     void reset() { playing.clear(); pending.clear(); }
