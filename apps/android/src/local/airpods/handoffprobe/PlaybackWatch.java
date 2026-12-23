@@ -159,6 +159,23 @@ final class PlaybackWatch {
         }
     }
 
+    boolean resumeIfPaused(String playerId) {
+        if (!isActive()) return false;
+        for (Map.Entry<MediaSession.Token, TrackedPlayer> entry : players.entrySet()) {
+            if (!entry.getKey().toString().equals(playerId)) continue;
+            MediaController player = entry.getValue().controller;
+            try {
+                if (playbackStateValue(player.getPlaybackState()) != PlaybackState.STATE_PAUSED) return false;
+                player.getTransportControls().play();
+                return true;
+            } catch (RuntimeException error) {
+                logger.write("PIN_RESUME failed=" + error.getClass().getSimpleName());
+                return false;
+            }
+        }
+        return false;
+    }
+
     void resumePlayers(Set<String> playerIds) {
         if (playerIds == null || playerIds.isEmpty()) return;
         for (Map.Entry<MediaSession.Token, TrackedPlayer> entry : new ArrayList<>(players.entrySet())) {

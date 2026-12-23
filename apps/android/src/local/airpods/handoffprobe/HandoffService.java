@@ -36,6 +36,12 @@ public final class HandoffService extends Service {
     private static final long ROOTLESS_PLAY_DEBOUNCE_MS = 150L;
     private static final long YIELD_COOLDOWN_MS = 4000L;
     private static final long TAKEOVER_GRACE_MS = 5000L;
+    // Wait past Android AudioFlinger's ~3s A2DP standby timeout so BTAudioHal::Suspend()
+    // clears btif_av REMOTE_SUSPEND before resuming playback and triggering AVDT CMD START.
+    private static final long PIN_RESUME_DELAY_MS = 3600L;
+    private static final long PIN_RESUME_MAX_AGE_MS = 5000L;
+    private static final long PIN_GAP_TOLERANCE_MS = 350L;
+    private static final long PIN_SWITCH_WINDOW_MS = 900L;
     static volatile HandoffService current;
     private static final java.util.concurrent.atomic.AtomicReference<RootEnvironment.Prepared> pendingBridge=
         new java.util.concurrent.atomic.AtomicReference<>();
@@ -142,7 +148,8 @@ public final class HandoffService extends Service {
             owns = null;
             earDetectionPolicy.reset();
             earPausedPlayers.clear();
-            clearAudioSource();
+            // Losing AACP during our own A2DP cycle must not strand the media profile.
+            clearAudioSource(pinnedRecovery.cycling());
             audioLink.clearPendingConnect();
             log("SESSION_ENDED");
             log("BACKEND " + BackendPolicy.select(false, false, false, false));
@@ -167,6 +174,8 @@ public final class HandoffService extends Service {
     private final PlaybackWatch.Listener playbackEvents = new PlaybackWatch.Listener() {
         @Override public void onPlayersSeeded(Map<String, Integer> states, boolean restarted) {
             if (stopped || !mode.allowsRouting()) return;
+            cancelPinnedResume();
+            pinnedRecovery.cancel();
             if (restarted) policy.reseed(states);
             else states.forEach(policy::seed);
             if (controlSession.isReady()) mediaInformation(hasActiveHostStream());
@@ -185,7 +194,22 @@ public final class HandoffService extends Service {
             }
             boolean bounce = SystemClock.elapsedRealtime() < yieldCooldownUntil
                     && yieldedPlayers.contains(playerId);
+            boolean pausedPlaying = state == 2 && policy.isPlaying(playerId);
             RoutingPolicy.Action action = policy.onPlayback(playerId, state, !bounce);
+            pinnedRecovery.playerChanged(playerId, state);
+            if (state == 3 && playerId.equals(pinnedPausedPlayer)) {
+                handleEarlyManualResume(playerId);
+            } else if (state == 3 || (state != 2 && state != 6 && state != 8 && playerId.equals(pinnedPausedPlayer))) {
+                cancelPinnedResume();
+            }
+            if (state == 2 && smartRouter && keepLocal && !pausedPlaying) log("PIN_RESUME skip=no-play-edge");
+            if (pausedPlaying && smartRouter && keepLocal && !pinnedRecovery.cycling() && canResumePinnedPlayback(false)) {
+                log("PIN_RESUME waiting-for-source");
+                pinnedPausedPlayer = playerId;
+                pinnedPausedAt = SystemClock.elapsedRealtime();
+                handler.removeCallbacks(resumePinnedPlayback);
+                handler.postDelayed(resumePinnedPlayback, PIN_RESUME_DELAY_MS);
+            }
             if (action == RoutingPolicy.Action.PAUSE) {
                 log("IGNORE yield-cooldown player-play package=" + packageName);
                 if (playbackWatch != null) playbackWatch.pausePlayer(playerId);
@@ -199,6 +223,8 @@ public final class HandoffService extends Service {
         }
         @Override public void onPlayerRemoved(String playerId) {
             if (stopped || !mode.allowsRouting()) return;
+            if (playerId.equals(pinnedPausedPlayer)) cancelPinnedResume();
+            pinnedRecovery.playerChanged(playerId, 0);
             policy.remove(playerId);
             syncInactiveMediaState();
         }
@@ -207,6 +233,8 @@ public final class HandoffService extends Service {
             syncInactiveMediaState();
         }
         @Override public void onWatchStopped(boolean accessLost) {
+            pinnedRecovery.cancel();
+            cancelPinnedResume();
             cancelPendingRemoteRelease();
             handler.removeCallbacks(idleRelease);
             cancelSmartConnect();
@@ -321,7 +349,9 @@ public final class HandoffService extends Service {
             } else if (audioYieldPending) {
                 handoff = "正在让出音频（等待系统断开）";
             } else {
-                handoff = service.smartRouter ? "Smart Router · 播放连接，空闲让出" : service.keepLocal ? "运行中（保持在本机）" : "运行中（随播放交接）";
+                handoff = service.smartRouter
+                        ? (service.keepLocal ? "Smart Router · 锁定在本机" : "Smart Router · 播放连接，空闲让出")
+                        : (service.keepLocal ? "运行中（保持在本机）" : "运行中（随播放交接）");
             }
         } else {
             handoff = "关闭（纯控制模式）";
@@ -435,6 +465,8 @@ public final class HandoffService extends Service {
         ++routingModeGeneration;
         cancelManualRecovery();
         smartRouter = enabled;
+        keepLocal = keepLocalEnabled(this, deviceConfig.target);
+        localRetryUsed = false;
         smartYielded = false;
         clearAudioSource();
         cancelPendingManualHandoff();
@@ -452,32 +484,55 @@ public final class HandoffService extends Service {
         lastMediaState = null;
         handoffNotice = "";
         announcePeers();
+        if (keepLocal) activateKeepLocal();
         updateForegroundNotification();
+    }
+
+    private static String keepLocalKey(Context context, String address) {
+        return (CompanionLink.enabled(context, address) ? "smartKeepLocal." : "keepLocal.") + address;
     }
 
     static boolean keepLocalEnabled(android.content.Context context, String address) {
         return !address.isEmpty() && context.getSharedPreferences("devices", MODE_PRIVATE)
-                .getBoolean("keepLocal." + address, false);
+                .getBoolean(keepLocalKey(context, address), false);
     }
 
     static void setKeepLocal(android.content.Context context, String address, boolean enabled) {
         if (address.isEmpty()) return;
         context.getSharedPreferences("devices", MODE_PRIVATE).edit()
-                .putBoolean("keepLocal." + address, enabled).apply();
+                .putBoolean(keepLocalKey(context, address), enabled).apply();
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null
                 || !address.equalsIgnoreCase(service.deviceConfig.target)) return;
         if (service.keepLocal == enabled) return;
+        service.cancelPinnedResume();
+        service.pinnedRecovery.cancel();
         ++service.keepLocalGeneration;
         service.lastMediaState = null;
         service.keepLocal = enabled;
         service.localRetryUsed = false;
-        if (enabled) service.activateKeepLocal();
+        if (enabled) {
+            service.activateKeepLocal();
+            if (service.smartRouterAllowed() && service.recovery == ManualRecovery.NONE) {
+                SamsungAudioSnapshot link = service.audioMonitor.snapshot(address);
+                if (link.permissionGranted && link.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED) {
+                    manualHandoff(address);
+                } else if (link.permissionGranted && link.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED
+                        && service.reportedSource() == SessionStatus.AudioSource.REMOTE) {
+                    service.requestPinnedRoute();
+                }
+            }
+        } else if (service.smartRouter) service.syncInactiveMediaState();
         service.updateForegroundNotification();
     }
 
     private void activateKeepLocal() {
-        if (smartRouter || !keepLocal || !mode.allowsRouting()) return;
+        if (!keepLocal || !mode.allowsRouting()) return;
+        if (smartRouter) {
+            handler.removeCallbacks(idleRelease);
+            cancelYieldCooldown();
+            return;
+        }
         cancelPendingRemoteRelease();
         cancelTakeoverGrace();
         cancelYieldCooldown();
@@ -511,6 +566,8 @@ public final class HandoffService extends Service {
                 return true;
             }
             if (!service.smartRouterAllowed() || service.recovery != ManualRecovery.NONE) return false;
+            service.cancelPinnedResume();
+            service.pinnedRecovery.cancel();
             SamsungAudioSnapshot link = service.audioMonitor.snapshot(targetAddress);
             if (link.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED) {
                 if (!service.canRequestManualRoute()) return false;
@@ -542,6 +599,8 @@ public final class HandoffService extends Service {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null) return false;
         if (!service.deviceConfig.target.equalsIgnoreCase(targetAddress)) return false;
+        service.cancelPinnedResume();
+        service.pinnedRecovery.cancel();
         service.cancelManualRecovery();
         if (!service.smartRouterAllowed() || service.audioMonitor.snapshot(targetAddress).a2dpState
                 != SamsungAudioSnapshot.ConnectionState.CONNECTED) return false;
@@ -558,6 +617,7 @@ public final class HandoffService extends Service {
         }
         ++service.yieldGeneration;
         service.smartLink.profile(now, false);
+        if (service.keepLocal) setKeepLocal(service, targetAddress, false);
         service.policy.clearPendingTake();
         service.updateForegroundNotification();
         return true;
@@ -582,6 +642,11 @@ public final class HandoffService extends Service {
         @Override public void onA2dpStateChanged(String address, int state) {
             if (stopped || target == null || !target.getAddress().equalsIgnoreCase(address)) return;
             log("A2DP_STATE " + state);
+            pinnedRecovery.profileChanged(state);
+            if (state != BluetoothProfile.STATE_CONNECTED) {
+                ++pinnedRouteGeneration;
+                cancelPinnedResume();
+            }
             if (state == BluetoothProfile.STATE_DISCONNECTED && sourceType != 0 && selfMac.equalsIgnoreCase(sourceMac)) {
                 sourceType = 0;
                 sourceMac = null;
@@ -630,6 +695,9 @@ public final class HandoffService extends Service {
             if (!mode.allowsRouting()) return;
             if (smartRouter) {
                 if (isCallAudioMode(audioMode)) {
+                    pinnedRecovery.cancel();
+                    ++pinnedRouteGeneration;
+                    cancelPinnedResume();
                     cancelManualRecovery();
                     handler.removeCallbacks(idleRelease);
                     cancelSmartConnect();
@@ -747,8 +815,7 @@ public final class HandoffService extends Service {
                     : ShortcutActionPolicy.Result.failure("当前状态不支持手动让出");
         }
         if (action == ShortcutActionPolicy.Action.TOGGLE_KEEP_LOCAL) {
-            if (service.smartRouter) return ShortcutActionPolicy.Result.failure("Smart Router 模式下无法保持在本机");
-            if (!service.controlSession.isReady()) {
+            if (!service.smartRouter && !service.controlSession.isReady()) {
                 return ShortcutActionPolicy.Result.failure("控制通道未就绪");
             }
             boolean next = !keepLocalEnabled(service, targetAddress);
@@ -817,8 +884,8 @@ public final class HandoffService extends Service {
     static void setKeepLocalFromNotification(String address, boolean enabled) {
         HandoffService service = current;
         if (service == null || service.stopped || service.deviceConfig == null
-                || !service.deviceConfig.target.equals(address) || service.smartRouter || !service.mode.allowsRouting()
-                || !service.controlSession.isReady()) return;
+                || !service.deviceConfig.target.equals(address) || !service.mode.allowsRouting()
+                || (!service.smartRouter && !service.controlSession.isReady())) return;
         setKeepLocal(service, address, enabled);
     }
 
@@ -869,7 +936,7 @@ public final class HandoffService extends Service {
         for (StatusSummary.NotificationAction action : actions) {
             sig.append('|').append(action.kind).append(':').append(action.label).append(':').append(action.listeningMode);
         }
-        boolean showRouting = !smartRouter && status.channelReady && status.mode.allowsRouting();
+        boolean showRouting = (smartRouter || status.channelReady) && status.mode.allowsRouting();
         sig.append('|').append(targetAddress).append('|').append(showRouting).append('|').append(keepLocal);
         String signature = sig.toString();
         if (signature.equals(lastNotificationSignature)) {
@@ -1136,13 +1203,15 @@ public final class HandoffService extends Service {
     private final Runnable afterCooldown = () -> connectForPlayback(false);
 
     private void connectForPlayback(boolean allowDelay) {
-        if (recovery != ManualRecovery.NONE || !smartRouterAllowed() || !hasSyncedPlayback()) return;
+        if (recovery != ManualRecovery.NONE || pinnedRecovery.cycling() || !smartRouterAllowed() || !hasSyncedPlayback()) return;
         if (audio != null && !audio.isMusicActive()) {
             log("ROOTLESS skipped silent-or-ghost-session");
             return;
         }
         SamsungAudioSnapshot s = audioMonitor.snapshot(deviceConfig.target);
         if (!s.permissionGranted) return;
+        if (keepLocal && reportedSource() == SessionStatus.AudioSource.REMOTE
+                && SamsungAudioPolicy.isTargetOutputConfirmed(s)) requestPinnedRoute();
         if (s.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED
                 && reportedSource() != SessionStatus.AudioSource.REMOTE
                 && SamsungAudioPolicy.isTargetOutputConfirmed(s)) {
@@ -1170,11 +1239,335 @@ public final class HandoffService extends Service {
         }, 6000L);
     }
     private final Runnable idleRelease = () -> {
-        if (recovery != ManualRecovery.NONE || !smartRouterAllowed() || !isHostConfirmedIdle()) return;
+        if (keepLocal || recovery != ManualRecovery.NONE || !smartRouterAllowed() || !isHostConfirmedIdle()) return;
         SamsungAudioSnapshot s = audioMonitor.snapshot(deviceConfig.target);
         if (smartLink.release(SystemClock.elapsedRealtime(), true,
                 s.permissionGranted && s.a2dpState == SamsungAudioSnapshot.ConnectionState.CONNECTED)) {
             log("ROOTLESS release=" + submitSmartRoute(false) + " remote=UNKNOWN");
+        }
+    };
+
+    private void requestPinnedRoute() {
+        if (localRetryUsed || pinnedRecovery.cycling() || !canSendManualRoute()) return;
+        localRetryUsed = send(RoutingPackets.hijack(peerMac, "ManualRoute"), "smart-keep-local", true, true, true);
+        if (localRetryUsed) pinnedRecovery.start(peerMac, selfMac, policy.solePlayingPlayer(), true);
+    }
+
+    private enum PinPhase { IDLE, VERIFY, DISCONNECTING, RECONNECT, CONNECTING, RESTORE }
+    private final PinnedRecovery pinnedRecovery = new PinnedRecovery();
+
+    // One bounded episode for the observed source and player. Brief idle gaps only wait;
+    // persistent silence while playing (e.g. AVDTP REMOTE_SUSPEND) falls back to one A2DP cycle.
+    private final class PinnedRecovery implements Runnable {
+        private PinPhase phase = PinPhase.IDLE;
+        private String remote, localSource, player;
+        private int retries, idleChecks, restoreChecks;
+        private long blockedUntil;
+        private boolean pausedByDisconnect;
+        private boolean allowManualRetry;
+
+        boolean cycling() { return phase != PinPhase.IDLE && phase != PinPhase.VERIFY; }
+
+        void cancel() {
+            if (phase == PinPhase.IDLE) return;
+            ++pinnedRouteGeneration;
+            handler.removeCallbacks(this);
+            phase = PinPhase.IDLE;
+            remote = localSource = player = null;
+            pausedByDisconnect = false;
+            allowManualRetry = false;
+        }
+
+        void start(String source, String local, String id, boolean canManualRetry) {
+            if (id == null || phase != PinPhase.IDLE || SystemClock.elapsedRealtime() < blockedUntil) return;
+            remote = source;
+            localSource = local;
+            player = id;
+            retries = idleChecks = restoreChecks = 0;
+            allowManualRetry = canManualRetry;
+            schedule(PinPhase.VERIFY, 2600L);
+        }
+
+        private void schedule(PinPhase next, long delay) {
+            handler.removeCallbacks(this);
+            phase = next;
+            handler.postDelayed(this, delay);
+        }
+
+        void sourceChanged() {
+            if (phase == PinPhase.IDLE || sourceType == 0) return;
+            boolean localConfirmed = sourceType == 2 && isValidSourceMac(sourceMac)
+                    && ((localSource != null && !localSource.isEmpty() && localSource.equalsIgnoreCase(sourceMac))
+                        || (!selfMac.isEmpty() && selfMac.equalsIgnoreCase(sourceMac)));
+            if (localConfirmed) localRetryUsed = false;
+            if (phase != PinPhase.VERIFY) return;
+            if (sourceType != 2 || remote == null || !remote.equalsIgnoreCase(sourceMac)) {
+                cancel();
+            }
+        }
+
+        void playerChanged(String id, int state) {
+            if (phase == PinPhase.IDLE) return;
+            if (!id.equals(player)) {
+                if (state == 3) cancel();
+                return;
+            }
+            if (state == 3) return;
+            if (state == 2 && cycling()) {
+                pausedByDisconnect = true;
+            } else if (state != 6 && state != 8) cancel();
+        }
+
+        void profileChanged(int state) {
+            if (phase == PinPhase.VERIFY && state != BluetoothProfile.STATE_CONNECTED) cancel();
+            else if (phase == PinPhase.DISCONNECTING && state == BluetoothProfile.STATE_DISCONNECTED)
+                schedule(PinPhase.RECONNECT, RootlessPolicy.COOLDOWN_MS);
+            else if ((phase == PinPhase.CONNECTING || phase == PinPhase.RECONNECT)
+                    && state == BluetoothProfile.STATE_CONNECTED) {
+                restoreChecks = 0;
+                schedule(PinPhase.RESTORE, 500L);
+            }
+        }
+
+        private void cycleA2dp() {
+            // API 36 only: cycle media, never the headset/call profile or the whole device.
+            BluetoothProfile proxy = a2dpProxy();
+            if (!CompanionLink.profileOnly() || proxy == null
+                    || safeConnectionState(proxy) != BluetoothProfile.STATE_CONNECTED) { cancel(); return; }
+            blockedUntil = SystemClock.elapsedRealtime() + 30000L;
+            ++pinnedRouteGeneration;
+            cancelSmartConnect();
+            schedule(PinPhase.DISCONNECTING, 5000L);
+            boolean sent = profileAction(proxy, "disconnect");
+            log("PIN_ROUTE disconnect=" + sent);
+            if (!sent) cancel();
+        }
+
+        @Override public void run() {
+            if (phase == PinPhase.IDLE) return;
+            if (!keepLocal || !smartRouterAllowed() || recovery != ManualRecovery.NONE
+                    || SystemClock.elapsedRealtime() < pinnedEarBlockUntil) { cancel(); return; }
+            SamsungAudioSnapshot link = audioMonitor.snapshot(deviceConfig.target);
+            if (phase == PinPhase.DISCONNECTING || phase == PinPhase.CONNECTING) {
+                log("PIN_ROUTE timeout=" + phase);
+                cancel();
+                return;
+            }
+            if (phase == PinPhase.RECONNECT) {
+                if (link.permissionGranted && link.a2dpState == SamsungAudioSnapshot.ConnectionState.DISCONNECTED
+                        && "submitted".equals(submitProfiles(true))) {
+                    log("PIN_ROUTE reconnect=submitted");
+                    schedule(PinPhase.CONNECTING, 6000L);
+                } else cancel();
+                return;
+            }
+            if (link.a2dpState != SamsungAudioSnapshot.ConnectionState.CONNECTED) { cancel(); return; }
+            if (phase == PinPhase.RESTORE) {
+                if (!SamsungAudioPolicy.isTargetOutputConfirmed(link)) {
+                    if (++restoreChecks <= 6) {
+                        schedule(PinPhase.RESTORE, 500L);
+                        return;
+                    }
+                    log("PIN_ROUTE restore-skip=output-" + link.routeState);
+                    cancel();
+                    return;
+                }
+                if (pausedByDisconnect && !policy.hasPlayback()) {
+                    log("PIN_ROUTE restored-player=" + playbackWatch.resumeIfPaused(player));
+                }
+                cancel();
+                return;
+            }
+            if (!SamsungAudioPolicy.isTargetOutputConfirmed(link)) { cancel(); return; }
+            if (phase != PinPhase.VERIFY || !controlSession.isReady() || !player.equals(policy.solePlayingPlayer())
+                    || audio == null || !audio.isMusicActive() || smartYielded) { cancel(); return; }
+            if (sourceType == 0) {
+                if (++idleChecks <= 6) { schedule(PinPhase.VERIFY, 750L); return; }
+                log("PIN_ROUTE silent-stall idleChecks=" + idleChecks);
+                cycleA2dp();
+                return;
+            }
+            if (sourceType != 2 || remote == null || !remote.equalsIgnoreCase(sourceMac)) { cancel(); return; }
+            idleChecks = 0;
+            if (connectedHosts != null && !connectedHosts.contains(remote)) { cancel(); return; }
+            if (allowManualRetry && retries < 2) {
+                ++retries;
+                send(RoutingPackets.hijack(remote, "ManualRoute"), "pin-retry-" + retries, true, true, true);
+                schedule(PinPhase.VERIFY, 2000L);
+                return;
+            }
+            cycleA2dp();
+        }
+    }
+
+    // MediaSession does not identify the sender of PAUSE. Only correlate the observed
+    // media -> idle -> different media sequence with a pause of the last playing session.
+    private String pinnedPausedPlayer, pinnedSourceBeforeGap, pinnedSwitchRemote;
+    private long pinnedPausedAt, pinnedGapAt, pinnedSwitchAt, pinnedResumeBlockedUntil;
+    private long pinnedEarBlockUntil;
+    private volatile long pinnedRouteGeneration;
+
+    private static boolean isValidSourceMac(String mac) {
+        return mac != null
+                && BluetoothAdapter.checkBluetoothAddress(mac)
+                && !"00:00:00:00:00:00".equals(mac)
+                && !"02:00:00:00:00:00".equals(mac);
+    }
+
+    private boolean isValidPinnedRemote(String previous, String candidate) {
+        return isValidSourceMac(previous)
+                && isValidSourceMac(candidate)
+                && !previous.equalsIgnoreCase(candidate)
+                && !selfMac.equalsIgnoreCase(candidate)
+                && (selfMac.isEmpty() || selfMac.equalsIgnoreCase(previous))
+                && (deviceConfig == null || deviceConfig.peer.isEmpty()
+                    || deviceConfig.peer.equalsIgnoreCase(candidate));
+    }
+
+    private boolean canAddressPinnedRemote(String previous, String remote) {
+        if (!isValidPinnedRemote(previous, remote)) return false;
+        boolean known = remote.equalsIgnoreCase(peerMac) && canSendManualRoute();
+        boolean listedSwitch = connectedHosts != null && connectedHosts.contains(previous)
+                && connectedHosts.contains(remote) && !deviceConfig.target.equalsIgnoreCase(remote)
+                && !deviceConfig.target.equalsIgnoreCase(previous);
+        return known || listedSwitch;
+    }
+
+    private void recordPinnedSourceTransition(
+            String prevMac, int prevType, String nextMac, int nextType, long now) {
+        if (nextType == 1) {
+            cancelPinnedResume();
+            return;
+        }
+        if (prevType == 2 && nextType == 0) {
+            // Do not let a short remote notification ending (P -> 0) overwrite the original
+            // local->idle->remote switch while we wait for AudioFlinger standby (or for an
+            // imminent AVRCP PAUSE within the gap correlation window).
+            if (pinnedSwitchRemote != null && (pinnedPausedPlayer != null
+                    || (prevMac != null && prevMac.equalsIgnoreCase(pinnedSwitchRemote)
+                        && now - pinnedGapAt <= PIN_GAP_TOLERANCE_MS))) {
+                return;
+            }
+            if (isValidSourceMac(prevMac) && (selfMac.isEmpty() || selfMac.equalsIgnoreCase(prevMac))) {
+                pinnedSourceBeforeGap = prevMac;
+                pinnedGapAt = now;
+                pinnedSwitchRemote = null;
+                pinnedSwitchAt = 0L;
+            }
+            return;
+        }
+        if (nextType == 2 && pinnedSourceBeforeGap != null) {
+            if (pinnedSwitchRemote == null && now - pinnedGapAt <= PIN_SWITCH_WINDOW_MS
+                    && isValidPinnedRemote(pinnedSourceBeforeGap, nextMac)) {
+                pinnedSwitchRemote = nextMac;
+                pinnedSwitchAt = now;
+            } else if (nextMac != null && nextMac.equalsIgnoreCase(pinnedSourceBeforeGap)
+                    && (pinnedSwitchRemote == null || pinnedPausedPlayer == null)) {
+                pinnedSourceBeforeGap = null;
+                pinnedSwitchRemote = null;
+                pinnedSwitchAt = 0L;
+            }
+        }
+    }
+
+    private void cancelPinnedResume() {
+        handler.removeCallbacks(resumePinnedPlayback);
+        pinnedPausedPlayer = null;
+        pinnedSourceBeforeGap = null;
+        pinnedSwitchRemote = null;
+        pinnedSwitchAt = 0L;
+    }
+
+    private boolean canResumePinnedPlayback(boolean checkRoute) {
+        long now = SystemClock.elapsedRealtime();
+        String reason = null;
+        if (!keepLocal || !smartRouterAllowed()) reason = "inactive-or-call";
+        else if (smartYielded || recovery != ManualRecovery.NONE) reason = "manual-action";
+        else if (!controlSession.isReady()) reason = "control-offline";
+        else if (now < pinnedEarBlockUntil) reason = "ear-removal";
+        else if (now < pinnedResumeBlockedUntil) reason = "cooldown";
+        else if (policy.hasPlayback()) reason = "other-playback";
+        else if (checkRoute) {
+            SamsungAudioSnapshot link = audioMonitor.snapshot(deviceConfig.target);
+            if (link.a2dpState != SamsungAudioSnapshot.ConnectionState.CONNECTED
+                    || !SamsungAudioPolicy.isTargetOutputConfirmed(link)) reason = "output-" + link.routeState;
+        }
+        if (reason != null) log("PIN_RESUME skip=" + reason);
+        return reason == null;
+    }
+
+    // Only address the source of this observed switch. Never store inferred identities.
+    private void reclaimPinnedSource(String previous, String remote, String player) {
+        boolean addressable = canAddressPinnedRemote(previous, remote);
+        if (sourceType == 2 && remote.equalsIgnoreCase(sourceMac)) {
+            if (localRetryUsed) return;
+            if (!addressable) {
+                log("PIN_ROUTE skip=unverified-source");
+                return;
+            }
+            localRetryUsed = send(RoutingPackets.hijack(remote, "ManualRoute"), "pin-source-switch", true, true, true);
+            if (localRetryUsed) pinnedRecovery.start(remote, previous, player, true);
+            return;
+        }
+        if (sourceType == 0) {
+            pinnedRecovery.start(remote, previous, player, addressable);
+        }
+    }
+
+    private boolean matchesPinnedSwitch(
+            String previous, String remote, long pausedAt, long gapAt, long switchAt, long now) {
+        return previous != null && remote != null
+                && Math.abs(gapAt - pausedAt) <= PIN_GAP_TOLERANCE_MS
+                && switchAt >= gapAt && switchAt - gapAt <= PIN_SWITCH_WINDOW_MS
+                && Math.abs(switchAt - pausedAt) <= PIN_SWITCH_WINDOW_MS
+                && now - pausedAt <= PIN_RESUME_MAX_AGE_MS
+                && sourceType != 1
+                && isValidPinnedRemote(previous, remote);
+    }
+
+    private void handleEarlyManualResume(String playerId) {
+        String previous = pinnedSourceBeforeGap;
+        String remote = pinnedSwitchRemote;
+        long pausedAt = pinnedPausedAt;
+        long gapAt = pinnedGapAt;
+        long switchAt = pinnedSwitchAt;
+        cancelPinnedResume();
+        long now = SystemClock.elapsedRealtime();
+        if (!matchesPinnedSwitch(previous, remote, pausedAt, gapAt, switchAt, now)
+                || !smartRouter || !keepLocal || pinnedRecovery.cycling()
+                || !smartRouterAllowed() || smartYielded || recovery != ManualRecovery.NONE
+                || !controlSession.isReady() || now < pinnedEarBlockUntil
+                || !playerId.equals(policy.solePlayingPlayer())) {
+            return;
+        }
+        SamsungAudioSnapshot link = audioMonitor.snapshot(deviceConfig.target);
+        if (link.a2dpState != SamsungAudioSnapshot.ConnectionState.CONNECTED
+                || !SamsungAudioPolicy.isTargetOutputConfirmed(link)) {
+            return;
+        }
+        log("PIN_RESUME manual-early-play");
+        reclaimPinnedSource(previous, remote, playerId);
+    }
+
+    private final Runnable resumePinnedPlayback = () -> {
+        String player = pinnedPausedPlayer;
+        String previous = pinnedSourceBeforeGap;
+        String remote = pinnedSwitchRemote;
+        long pausedAt = pinnedPausedAt;
+        long gapAt = pinnedGapAt;
+        long switchAt = pinnedSwitchAt;
+        cancelPinnedResume();
+        long now = SystemClock.elapsedRealtime();
+        if (player == null || !matchesPinnedSwitch(previous, remote, pausedAt, gapAt, switchAt, now)) {
+            log("PIN_RESUME skip=unmatched-switch");
+            return;
+        }
+        if (!canResumePinnedPlayback(true)) return;
+        boolean submitted = playbackWatch.resumeIfPaused(player);
+        log("PIN_RESUME source-switch submitted=" + submitted);
+        if (submitted) {
+            pinnedResumeBlockedUntil = now + 5000L;
+            reclaimPinnedSource(previous, remote, player);
         }
     };
 
@@ -1199,8 +1592,11 @@ public final class HandoffService extends Service {
     }
 
     private void syncInactiveMediaState() {
-        if (isHostConfirmedIdle()) cancelSmartConnect();
-        if (smartRouterAllowed() && isHostConfirmedIdle() && !handler.hasCallbacks(idleRelease)) {
+        if (isHostConfirmedIdle()) {
+            cancelSmartConnect();
+            if (smartRouter) localRetryUsed = false;
+        }
+        if (!keepLocal && smartRouterAllowed() && isHostConfirmedIdle() && !handler.hasCallbacks(idleRelease)) {
             handler.postDelayed(idleRelease, CompanionLink.idleReleaseDelayMs(this));
         }
         if (controlSession.isReady() && isHostConfirmedIdle()) {
@@ -1436,6 +1832,14 @@ public final class HandoffService extends Service {
         if (stopped) return;
         int[] ear = EarDetectionPolicy.parse(data);
         if (ear != null) {
+            // A single initial wear report can be the only one for an entire session.
+            boolean worn = EarDetectionPolicy.isWorn(ear[0], ear[1]);
+            pinnedEarBlockUntil = worn ? 0L : SystemClock.elapsedRealtime() + 3000L;
+            if (!worn) {
+                pinnedRecovery.cancel();
+                ++pinnedRouteGeneration;
+                cancelPinnedResume();
+            }
             boolean allowMedia = !smartRouter && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()
                     && playbackWatch != null && playbackWatch.isActive()
                     && audioMonitor != null && deviceConfig != null
@@ -1487,6 +1891,7 @@ public final class HandoffService extends Service {
         if (deviceConfig != null && RoutingPackets.header(data,data.length,0x2e)
                 && data.length >= 9 && data.length >= 9 + (data[8] & 255) * 8) {
             connectedHosts = RoutingPackets.connectedDevices(data, data.length);
+            if (!connectedHosts.contains(sourceMac)) ++pinnedRouteGeneration;
             // Keep an active selection across list reorderings. Never guess between hosts.
             if (!connectedHosts.contains(peerMac)) {
                 selectPeer(DeviceConfig.choosePeer(connectedHosts, deviceConfig));
@@ -1494,8 +1899,15 @@ public final class HandoffService extends Service {
             if (connectedHosts.contains(peerMac) && peers.add(peerMac)) announcePeers();
         }
         if (RoutingPackets.header(data, data.length, 0x0e) && data.length >= 13) {
-            sourceMac = RoutingPackets.audioSourceMac(data);
-            sourceType = data[12] & 255;
+            String nextSource = RoutingPackets.audioSourceMac(data);
+            int nextType = data[12] & 255;
+            if (smartRouter && keepLocal) {
+                recordPinnedSourceTransition(sourceMac, sourceType, nextSource, nextType, SystemClock.elapsedRealtime());
+            }
+            if (sourceType != nextType || !nextSource.equalsIgnoreCase(sourceMac)) ++pinnedRouteGeneration;
+            sourceMac = nextSource;
+            sourceType = nextType;
+            pinnedRecovery.sourceChanged();
             boolean hasLocalIdentity = BluetoothAdapter.checkBluetoothAddress(selfMac);
             log("AUDIO_SOURCE mac=" + sourceMac + " type=" + sourceType
                     + " local=" + (hasLocalIdentity && selfMac.equalsIgnoreCase(sourceMac)));
@@ -1511,6 +1923,7 @@ public final class HandoffService extends Service {
             boolean wasLocal = hasLocalIdentity && selfMac.equalsIgnoreCase(lastActiveSourceMac);
             if (hasLocalIdentity && selfMac.equalsIgnoreCase(sourceMac)) {
                 if (smartRouter) {
+                    localRetryUsed = false;
                     cancelManualRecovery();
                     setHandoffNotice("");
                     mediaInformation(hasSyncedPlayback());
@@ -1531,6 +1944,11 @@ public final class HandoffService extends Service {
             if (smartRouter) {
                 if (discoveredPeer) announcePeers();
                 else mediaInformation(false);
+                if (keepLocal && smartRouterAllowed() && recovery == ManualRecovery.NONE
+                        && hasSyncedPlayback() && audio != null && audio.isMusicActive()
+                        && SamsungAudioPolicy.isTargetOutputConfirmed(audioMonitor.snapshot(deviceConfig.target))) {
+                    requestPinnedRoute();
+                }
                 return;
             }
             if (keepLocal && mode.allowsRouting() && !inCallAudioMode() && !audioLink.isYielded()) {
@@ -1575,6 +1993,13 @@ public final class HandoffService extends Service {
     }
 
     private void clearAudioSource() {
+        clearAudioSource(false);
+    }
+
+    private void clearAudioSource(boolean completingCycle) {
+        if (!completingCycle) pinnedRecovery.cancel();
+        cancelPinnedResume();
+        ++pinnedRouteGeneration;
         cancelTakeoverGrace();
         sourceMac = null;
         sourceType = 0;
@@ -1638,7 +2063,12 @@ public final class HandoffService extends Service {
     }
 
     private boolean send(byte[] data, String label, boolean cancelOnYield, boolean pinOnly) {
+        return send(data, label, cancelOnYield, pinOnly, false);
+    }
+
+    private boolean send(byte[] data, String label, boolean cancelOnYield, boolean pinOnly, boolean switchRequest) {
         final long pinGeneration = keepLocalGeneration;
+        final long switchGeneration = pinnedRouteGeneration;
         if (!mode.allowsRouting()) {
             log("SEND skipped mode=" + mode + " label=" + label);
             return false;
@@ -1652,6 +2082,7 @@ public final class HandoffService extends Service {
             () -> !stopped && current==this && mode.allowsRouting() && routingGeneration==routingModeGeneration
                 && (!addressed || selectedPeerGeneration == peerGeneration)
                 && (!pinOnly || pinGeneration == keepLocalGeneration)
+                && (!switchRequest || switchGeneration == pinnedRouteGeneration)
                 && (!cancelOnYield || localYieldGeneration == yieldGeneration),
             sent -> log("SEND " + label + " ok=" + sent));
         if(!accepted) log("SEND " + label + " ok=false");

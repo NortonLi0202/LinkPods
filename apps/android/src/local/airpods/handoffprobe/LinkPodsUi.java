@@ -2165,7 +2165,8 @@ final class LinkPodsUi {
         setButtonEnabled(btnYieldAway, allowYieldBtn);
 
         if (keepLocalDesc != null) {
-            keepLocalDesc.setText(CompanionLink.enabled(activity, target) ? "Smart Router 模式下不可用" : autoOn ? "不被其他设备抢走声音" : "开启自动切换设备后可用");
+            keepLocalDesc.setText(!autoOn ? "开启自动切换设备后可用" : CompanionLink.enabled(activity, target)
+                    ? "暂停后保持连接，手动让出会解除锁定" : "优先保持本机播放");
         }
         bindKeepLocal();
     }
@@ -2326,8 +2327,7 @@ final class LinkPodsUi {
     private void bindKeepLocal() {
         if (keepLocalSwitch == null) return;
         boolean autoOn = sessionStatus != null && sessionStatus.serviceRunning && sessionStatus.mode == SessionMode.AUTO_HANDOFF;
-        boolean available = !CompanionLink.enabled(activity, target);
-        keepLocalSwitch.bind(available && HandoffService.keepLocalEnabled(activity, target), available && !target.isEmpty() && autoOn);
+        keepLocalSwitch.bind(HandoffService.keepLocalEnabled(activity, target), !target.isEmpty() && autoOn);
     }
 
     private void bindEarAutoPause() {
@@ -2416,7 +2416,7 @@ final class LinkPodsUi {
     }
 
     private String developerBuildLabel() {
-        long code = 213L;
+        long code = 218L;
         try {
             PackageInfo info = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0);
             if (info != null) code = info.getLongVersionCode();
